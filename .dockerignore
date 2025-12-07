@@ -1,9 +1,22 @@
-# Git
+# ============================================================================
+# DOCKER IGNORE - PRODUCTION CONFIGURATION
+# ============================================================================
+# This file controls what gets copied into Docker build context.
+# CRITICAL: .env files are handled via env_file in docker-compose.yml
+# They should NOT be in .dockerignore for runtime env injection!
+# ============================================================================
+
+# ============================================================================
+# VERSION CONTROL
+# ============================================================================
 .git
 .gitignore
 .gitattributes
+.github/
 
-# Python
+# ============================================================================
+# PYTHON ARTIFACTS
+# ============================================================================
 __pycache__/
 *.py[cod]
 *$py.class
@@ -17,62 +30,128 @@ build/
 .coverage
 htmlcov/
 .tox/
+.mypy_cache/
+.pytype/
+.hypothesis/
+
+# ============================================================================
+# VIRTUAL ENVIRONMENTS
+# ============================================================================
 .venv/
 venv/
 ENV/
 env/
+.virtualenv/
 
-# IDE
+# ============================================================================
+# IDE & EDITORS
+# ============================================================================
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 .DS_Store
+*.sublime-project
+*.sublime-workspace
 
-# Environment
-.env
-.env.local
-.env.production
+# ============================================================================
+# ENVIRONMENT FILES - RUNTIME ONLY
+# ============================================================================
+# NOTE: .env is NOT listed here because we need it available
+# for runtime injection via env_file in docker-compose.yml
+# 
+# If you're building images for distribution, uncomment these:
+# .env
+# .env.local
+# .env.production
+# .env.development
+# .env.staging
 
-# Logs
+# ============================================================================
+# LOGS & TEMPORARY FILES
+# ============================================================================
 *.log
 logs/
 backend/logs/
+*.tmp
+*.temp
 
-# Uploads
+# ============================================================================
+# UPLOADS & USER DATA
+# ============================================================================
 uploads/
 backend/uploads/
 smart_hiring_resumes/
+*.pdf
+*.docx
+*.doc
 
-# Database
+# ============================================================================
+# DATABASE FILES
+# ============================================================================
 *.db
 *.sqlite
 *.sqlite3
+mongodb_data/
 
-# Documentation (not needed in container)
-docs/
+# ============================================================================
+# DOCUMENTATION & MARKDOWN (not needed in container)
+# ============================================================================
 *.md
-!README.md
+docs/
+README.md
+CHANGELOG.md
+LICENSE.md
+CONTRIBUTING.md
 
-# Test files
+# ============================================================================
+# TESTING
+# ============================================================================
 tests/
 test_*.py
 *_test.py
-pytest.ini
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
 
-# CI/CD
+# ============================================================================
+# DEPLOYMENT & CI/CD
+# ============================================================================
 .github/
 .gitlab-ci.yml
-azure-pipelines.yml
+.travis.yml
+.circleci/
+Jenkinsfile
+netlify.toml
+vercel.json
+railway.json
+render.yaml
 
-# Node
-node_modules/
-npm-debug.log
-yarn-error.log
+# ============================================================================
+# DOCKER
+# ============================================================================
+Dockerfile*
+docker-compose*.yml
+.dockerignore
 
-# Misc
+# ============================================================================
+# FRONTEND (if building backend only)
+# ============================================================================
+frontend/node_modules/
+frontend/build/
+frontend/dist/
+frontend/.next/
+frontend/coverage/
+
+# ============================================================================
+# MISC
+# ============================================================================
 *.bak
-*.tmp
-temp/
-tmp/
+*.backup
+*.old
+*.orig
+.DS_Store
+Thumbs.db
+desktop.ini

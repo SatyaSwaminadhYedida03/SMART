@@ -1,0 +1,198 @@
+Alex Johnson
+Senior Full-Stack Software Engineer
+Email: alex.johnson@testmail.com | Phone: +1-555-987-6543
+LinkedIn: linkedin.com/in/alexjohnson | GitHub: github.com/alexjohnson
+
+================================================================================
+PROFESSIONAL SUMMARY
+================================================================================
+Results-driven Senior Full-Stack Software Engineer with 8+ years of experience
+designing, developing, and deploying scalable web applications and cloud-native
+microservices. Proven expertise in Python, JavaScript, TypeScript, Java, and
+modern frameworks including React, Angular, Django, Flask, FastAPI, Spring Boot,
+and Node.js. Deep experience with machine learning, data science, and DevOps
+practices. Passionate about building high-performance, accessible, and
+maintainable software using agile methodologies.
+
+================================================================================
+SKILLS
+================================================================================
+
+Programming Languages:
+Python, Java, JavaScript, TypeScript, C++, C#, Go, Rust, Ruby, PHP, SQL, NoSQL,
+HTML, CSS, Sass, Bash, Shell, PowerShell, Kotlin, Swift, Scala, R, Dart
+
+Frameworks & Libraries:
+React, Angular, Vue, Svelte, Next.js, Nuxt.js, Django, Flask, FastAPI,
+Spring Boot, Express, NestJS, Node.js, .NET, ASP.NET, Rails, Laravel,
+jQuery, Bootstrap, Tailwind, Material UI, Redux, Webpack, Vite, Electron, D3.js
+
+AI / Machine Learning:
+TensorFlow, PyTorch, Keras, Scikit-learn, Pandas, NumPy, SciPy,
+Machine Learning, Deep Learning, Neural Networks, NLP,
+Natural Language Processing, Computer Vision, Generative AI, Large Language Models,
+LLM, GPT, BERT, Transformers, Hugging Face, LangChain, OpenCV, MLOps, MLflow,
+Data Science, XGBoost, LightGBM, Artificial Intelligence
+
+Databases:
+MySQL, PostgreSQL, MongoDB, Redis, Elasticsearch, Cassandra, DynamoDB,
+Oracle, SQL Server, SQLite, Firebase, Neo4j, Prisma, Sequelize, SQLAlchemy
+
+Cloud & DevOps:
+AWS, Azure, GCP, Docker, Kubernetes, Jenkins, GitHub Actions, GitLab CI,
+Terraform, Ansible, CI/CD, DevOps, Linux, Nginx, Serverless, Lambda, EC2, S3,
+Prometheus, Grafana, Datadog, Helm, Istio, Vercel, Netlify, Railway
+
+Tools & Platforms:
+Git, GitHub, GitLab, Jira, Confluence, Postman, Swagger, VS Code, IntelliJ,
+Jupyter, Tableau, Power BI, Excel
+
+Methodologies:
+Agile, Scrum, Kanban, TDD, BDD, Microservices, REST API, GraphQL, gRPC,
+WebSocket, OAuth2, JWT, System Design, Design Patterns, SOLID Principles, OOP,
+Functional Programming, Clean Architecture
+
+Testing:
+Unit Testing, Integration Testing, E2E Testing, Pytest, Jest, Cypress, Selenium,
+Playwright, JMeter, Test Automation, QA, Quality Assurance
+
+Mobile Development:
+Android, iOS, React Native, Flutter, PWA, Mobile Development
+
+Security:
+Cybersecurity, OWASP, Encryption, SSL, TLS, Zero Trust, DevSecOps, GDPR, Vault
+
+Data Engineering:
+Spark, Kafka, Airflow, Snowflake, Databricks, BigQuery, ETL, Data Warehouse,
+Data Pipeline, Data Modeling, Data Governance, Data Analysis
+
+Design:
+UI/UX, Figma, Wireframing, Prototyping, Responsive Design, Accessibility,
+Design Thinking
+
+Networking:
+TCP/IP, DNS, VPN, Load Balancing, CDN, HTTP, HTTPS
+
+Soft Skills:
+Communication, Leadership, Team Player, Problem Solving, Critical Thinking,
+Project Management, Time Management, Collaboration, Mentoring,
+Stakeholder Management, Adaptability, Creativity
+
+================================================================================
+EXPERIENCE
+================================================================================
+
+Senior Software Engineer | TechCorp Solutions
+January 2021 - Present
+- Led development of cloud-native microservices architecture serving 2M+ users
+  using Python, Django, FastAPI, React, TypeScript, and AWS
+- Designed and implemented machine learning pipelines with TensorFlow, PyTorch,
+  and Scikit-learn for real-time recommendation systems
+- Built CI/CD pipelines using Jenkins, GitHub Actions, Docker, and Kubernetes,
+  reducing deployment time by 75%
+- Mentored team of 8 engineers, conducted code reviews, and drove agile/scrum
+  ceremonies including sprint planning and retrospectives
+- Implemented security best practices including OAuth2, JWT authentication,
+  and OWASP vulnerability assessments
+- Optimized PostgreSQL and MongoDB queries, improving API response times by 60%
+- Created data pipelines using Apache Kafka, Airflow, and Spark for ETL workflows
+
+Full-Stack Developer | InnovateTech Inc.
+June 2018 - December 2020
+- Developed scalable web applications using React, Angular, Node.js, Express,
+  and Spring Boot serving enterprise clients
+- Implemented RESTful APIs and GraphQL endpoints handling 500K+ daily requests
+- Deployed applications on AWS (EC2, S3, Lambda, RDS) and Azure with
+  Terraform infrastructure-as-code
+- Built real-time data visualization dashboards using D3.js and Tableau
+- Integrated Elasticsearch for full-text search across 10M+ documents
+- Led migration from monolith to microservices architecture using Docker and
+  Kubernetes on GCP
+- Applied TDD and BDD practices with Jest, Cypress, and Selenium for 95%+
+  test coverage
+
+Software Developer | DataDriven Analytics
+March 2016 - May 2018
+- Built data science applications using Python, Pandas, NumPy, and Scikit-learn
+  for predictive analytics and statistical modeling
+- Developed full-stack web applications with Django, Flask, React, and MySQL
+- Implemented NLP solutions for text classification and sentiment analysis
+  using BERT and Transformers
+- Created interactive dashboards with Power BI and Tableau for executive
+  reporting
+- Managed Linux servers, configured Nginx reverse proxies, and maintained
+  Redis caching layers
+- Collaborated with cross-functional agile teams to deliver features on
+  bi-weekly sprint cadence
+
+================================================================================
+EDUCATION
+================================================================================
+
+Master of Science (M.S.) in Computer Science
+Stanford University | 2014 - 2016
+- Specialization: Artificial Intelligence and Machine Learning
+- GPA: 3.9/4.0
+- Thesis: "Deep Learning Approaches for Natural Language Understanding"
+
+Bachelor of Science (B.S.) in Computer Engineering
+University of California, Berkeley | 2010 - 2014
+- GPA: 3.8/4.0
+- Dean's List, Honors Program
+
+================================================================================
+CERTIFICATIONS
+================================================================================
+
+- AWS Certified Solutions Architect - Professional (2024)
+- Google Cloud Certified - Professional Data Engineer (2023)
+- Certified Kubernetes Administrator (CKA) (2023)
+- Azure Certified Developer Associate (2022)
+- Certified Scrum Master (CSM) (2021)
+- CompTIA Security+ (2020)
+- PMP - Project Management Professional (2019)
+
+================================================================================
+PROJECTS
+================================================================================
+
+AI-Powered Resume Screening Platform (Python, React, TensorFlow, Docker, AWS)
+- Built end-to-end ML pipeline for automated resume parsing and candidate
+  matching using NLP, BERT embeddings, and neural networks
+- Deployed containerized microservices on Kubernetes with auto-scaling
+
+Real-Time Analytics Dashboard (React, Node.js, GraphQL, MongoDB, Redis)
+- Developed real-time streaming analytics platform processing 100K events/sec
+- Implemented WebSocket connections for live data updates with D3.js
+  visualizations
+
+E-Commerce Microservices Platform (Java, Spring Boot, Kafka, PostgreSQL, Docker)
+- Architected event-driven microservices handling 50K concurrent users
+- Implemented CQRS pattern with Apache Kafka for event sourcing
+
+Open-Source ML Framework (Python, PyTorch, FastAPI, GitHub Actions)
+- Created open-source machine learning model serving framework with 2K+ stars
+  on GitHub
+- Built automated testing and CI/CD pipeline with GitHub Actions
+
+Mobile Health App (React Native, Flutter, Firebase, Node.js)
+- Developed cross-platform mobile application for health monitoring
+- Integrated IoT sensor data with real-time processing and cloud sync
+
+================================================================================
+LANGUAGES
+================================================================================
+
+English - Native
+Spanish - Proficient
+French - Intermediate
+
+================================================================================
+ACHIEVEMENTS
+================================================================================
+
+- Published 3 papers on machine learning and NLP at top-tier conferences
+- Speaker at PyCon 2023 and React Summit 2022
+- Open-source contributor with 5,000+ GitHub contributions
+- Hackathon winner - AI Innovation Challenge 2023
+- Patent holder: "Method for Real-Time Anomaly Detection in Distributed Systems"

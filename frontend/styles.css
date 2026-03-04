@@ -1381,3 +1381,63 @@ body {
     width: 20px;
     height: 20px;
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   Enhanced Mobile Responsiveness
+   ═══════════════════════════════════════════════════════════════════ */
+@media (max-width: 1024px) {
+    .analytics-grid-2 { grid-template-columns: 1fr; }
+    .funnel-container { padding: 0 8px; }
+    .application-row td { padding: 8px 6px; font-size: 13px; }
+}
+
+@media (max-width: 768px) {
+    /* Table scrollable on mobile */
+    table { display: block; overflow-x: auto; }
+    thead { white-space: nowrap; }
+    .application-row td { min-width: 80px; }
+
+    /* Cards stack */
+    .job-cards, .assessment-cards { grid-template-columns: 1fr !important; }
+
+    /* Modal full-width on mobile */
+    .modal-content { max-width: 95vw !important; margin: 10px auto; max-height: 90vh; overflow-y: auto; }
+
+    /* Navbar hamburger-friendly */
+    .navbar-actions { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+    .navbar-actions .user-info { font-size: 12px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Stat cards 2-col on tablet */
+    .stats-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 12px; }
+
+    /* Buttons stack */
+    .content-header .btn { font-size: 13px; padding: 8px 12px; }
+
+    /* Funnel bars */
+    .funnel-stage { min-width: 60%; }
+    .funnel-bar { font-size: 12px; padding: 8px 12px; }
+
+    /* Score distribution */
+    .score-bars .score-item { flex-direction: column; align-items: flex-start; }
+    .score-bars .score-bar { width: 100%; }
+
+    /* Analytics section padding */
+    .analytics-section { padding: 16px; }
+    .section-header h3 { font-size: 16px; }
+}
+
+@media (max-width: 480px) {
+    .main-content { padding: 12px !important; }
+    .stats-grid { grid-template-columns: 1fr !important; }
+    .content-header h2 { font-size: 20px; }
+    .nav-link { padding: 6px 8px; font-size: 11px; }
+    .navbar-menu { gap: 4px; overflow-x: auto; flex-wrap: nowrap; }
+    .btn { font-size: 12px; padding: 6px 10px; }
+
+    /* Assessment interface */
+    .sa-question-area { padding: 12px; }
+    .sa-options .sa-option { padding: 10px; font-size: 14px; }
+
+    /* Notification badge */
+    .notification-count { font-size: 10px; min-width: 16px; height: 16px; }
+}

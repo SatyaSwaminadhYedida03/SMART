@@ -60,9 +60,9 @@ def generate_audit_report(session_id: str, include_pii: bool = False) -> bytes:
     if include_pii and candidate:
         candidate_display = f"{candidate.get('full_name', candidate.get('name', 'Unknown'))} ({candidate.get('email', '')})"
     else:
-        # Anonymize: SHA-256 of candidate ID, first 12 chars
-        anon_hash = hashlib.sha256(str(candidate_id).encode()).hexdigest()[:12]
-        candidate_display = f"Candidate #{anon_hash}"
+        # Anonymize: use deterministic SH-ID
+        from backend.utils.candidate_id import generate_candidate_display_id
+        candidate_display = generate_candidate_display_id(str(candidate_id)) if candidate_id else "SH-0000"
 
     # ── Fetch assessment config ───────────────────────────────────
     config_id = session_doc.get("config_id") or session_doc.get("assessment_id")

@@ -129,7 +129,7 @@ async function handleGoogleOAuthCallback(code, isNewUser) {
     }
 }
 
-function checkAuth() {
+async function checkAuth() {
     // Try to restore session from role-specific tokens first
     currentRole = localStorage.getItem('currentRole');
 
@@ -153,6 +153,23 @@ function checkAuth() {
     }
 
     if (authToken && currentUser && currentRole) {
+        // Validate token with the server before auto-redirecting (prevents stale session issues)
+        try {
+            const validateResp = await fetch(`${API_URL}/auth/validate`, {
+                headers: { 'Authorization': `Bearer ${authToken}` }
+            });
+            if (!validateResp.ok) {
+                console.warn('Token validation failed, clearing session');
+                logout();
+                return;
+            }
+        } catch (err) {
+            console.warn('Token validation request failed:', err);
+            // Allow offline access if server is unreachable — but show role selection for safety
+            showRoleSelection();
+            return;
+        }
+
         // Validate that the stored role matches the user's actual role
         if (currentUser.role && currentUser.role !== currentRole) {
             console.warn('Role mismatch detected. Correcting...');

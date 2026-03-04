@@ -314,3 +314,25 @@ def get_improvement_suggestions(application, job):
         suggestions.append("Tailor resume to better highlight relevant experience for this role")
     
     return suggestions
+
+
+# ─────────────────────────────────────────────────────
+# Auto-generated fairness reports (per job)
+# ─────────────────────────────────────────────────────
+
+@bp.route('/fairness-report/<job_id>', methods=['GET'])
+@jwt_required()
+@require_permission(Permissions.VIEW_AUDIT_LOGS)
+def get_auto_fairness_report(job_id):
+    """Return the most recent auto-generated fairness report for a job."""
+    try:
+        db = get_db()
+        report = db["fairness_reports"].find_one({"job_id": job_id})
+        if not report:
+            return jsonify({"error": "No fairness report available for this job yet."}), 404
+        report["_id"] = str(report["_id"])
+        if report.get("generated_at"):
+            report["generated_at"] = report["generated_at"].isoformat()
+        return jsonify(report), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500

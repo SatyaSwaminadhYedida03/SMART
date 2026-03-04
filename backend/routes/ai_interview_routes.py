@@ -265,13 +265,14 @@ def rank_candidates():
         ranked = rank_candidates_for_job(candidate_profiles, job)
         
         # Format response
+        from backend.utils.candidate_id import generate_candidate_display_id
         for candidate in ranked:
             candidate['_id'] = str(candidate.get('_id'))
             if 'user_id' in candidate:
-                user = db['users'].find_one({'_id': ObjectId(candidate['user_id'])})
-                if user:
-                    candidate['name'] = user.get('full_name', 'Unknown')
-                    candidate['email'] = user.get('email')
+                display_id = generate_candidate_display_id(candidate['user_id'])
+                candidate['name'] = display_id
+                candidate['email'] = ''  # Anonymized
+                candidate['candidate_display_id'] = display_id
         
         return jsonify({
             'job_id': job_id,

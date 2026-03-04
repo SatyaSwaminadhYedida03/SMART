@@ -334,7 +334,37 @@ async function loadCandidateApplications() {
                 <h2>📋 My Applications</h2>
             </div>
             <div class="job-grid">
-                ${applications.map(app => `
+                ${applications.map(app => {
+                    // Pipeline progress indicator
+                    const stages = ['pending','shortlisted','interviewed','hired'];
+                    const stageLabels = ['Applied','Shortlisted','Interviewed','Hired'];
+                    const stageIcons = ['📄','⭐','🎥','🎉'];
+                    let currentIdx = stages.indexOf(app.status);
+                    if (app.status === 'rejected') currentIdx = -2; // special case
+                    const isRejected = app.status === 'rejected';
+
+                    const pipelineHTML = `
+                        <div style="display:flex;align-items:center;gap:0;margin:12px 0 8px;padding:8px 12px;background:#f8fafc;border-radius:10px;">
+                            ${stages.map((s, i) => {
+                                const isActive = i <= currentIdx;
+                                const isCurrent = i === currentIdx;
+                                const dotColor = isRejected ? '#ef4444' : isActive ? '#10b981' : '#cbd5e1';
+                                const labelColor = isRejected && isCurrent ? '#ef4444' : isActive ? '#10b981' : '#94a3b8';
+                                return `
+                                    <div style="display:flex;flex-direction:column;align-items:center;flex:1;position:relative;">
+                                        <div style="width:28px;height:28px;border-radius:50%;background:${dotColor};display:flex;align-items:center;justify-content:center;font-size:13px;color:white;font-weight:700;z-index:1;">
+                                            ${isActive ? stageIcons[i] : (i+1)}
+                                        </div>
+                                        <span style="font-size:10px;color:${labelColor};font-weight:${isCurrent?'700':'500'};margin-top:4px;">${stageLabels[i]}</span>
+                                    </div>
+                                    ${i < stages.length - 1 ? `<div style="flex:0 0 auto;height:3px;width:24px;background:${i < currentIdx ? '#10b981' : '#e2e8f0'};margin-top:-14px;"></div>` : ''}
+                                `;
+                            }).join('')}
+                            ${isRejected ? '<div style="text-align:center;width:100%;font-size:11px;color:#ef4444;font-weight:600;margin-top:4px;">Application Closed</div>' : ''}
+                        </div>
+                    `;
+
+                    return `
                     <div class="job-card">
                         <div class="job-header">
                             <div>
@@ -343,18 +373,25 @@ async function loadCandidateApplications() {
                             </div>
                             <span class="badge badge-${getStatusColorClass(app.status)}">${escapeHtml(app.status)}</span>
                         </div>
+                        ${pipelineHTML}
                         <div class="job-meta">
                             <span>📅 Applied: ${new Date(app.applied_at).toLocaleDateString()}</span>
                             <span>📍 ${escapeHtml(app.location)}</span>
                         </div>
-                        ${app.interview_scheduled ? `
+                        ${app.meeting_link && app.status === 'interviewed' ? `
+                            <div class="alert alert-info" style="margin-top:8px;">
+                                🎥 <a href="${app.meeting_link}" target="_blank" style="font-weight:600;">Join Interview</a>
+                                ${app.interview_date ? ' — ' + new Date(app.interview_date).toLocaleString() : ''}
+                            </div>
+                        ` : app.interview_scheduled ? `
                             <div class="alert alert-info">
                                 📅 Interview scheduled: ${new Date(app.interview_date).toLocaleString()}
                             </div>
                         ` : ''}
                         ${app.status === 'hired' ? buildOnboardingChecklist(app) : ''}
                     </div>
-                `).join('')}
+                `;
+                }).join('')}
             </div>
         `;
     } catch (error) {
@@ -694,16 +731,7 @@ async function loadCandidateAssessments() {
         }).join('')}
                     </div>
                 </div>
-            ` : `
-                <div class="card">
-                    <div class="empty-state">
-                        <div style="font-size: 64px; margin-bottom: 16px;">📝</div>
-                        <h3>No Assessments Available Yet</h3>
-                        <p>Assessments become available when you apply to jobs that require skill testing.</p>
-                        <p style="color: #64748b;">Apply to jobs with assessment requirements to see them here!</p>
-                    </div>
-                </div>
-            `}
+            ` : ''}
         `;
 
         // ── Job-Required Assigned Sessions (Bug #1 fix) ──
@@ -758,9 +786,9 @@ async function loadCandidateAssessments() {
                                                     Score: ${session.final_percentage || 0}% ${session.passed ? '(Passed)' : '(Did not pass)'}
                                                 </div>
                                             ` : ''}
-                                            <button class="btn btn-primary" onclick="window.location.href='smart-assessment.html?session=${session._id}'"
-                                                ${isExpired || isCompleted ? 'disabled' : ''}>
-                                                ${isCompleted ? 'View Results' : isExpired ? 'Expired' : 'Start Assessment'}
+                                            <button class="btn btn-primary" onclick="window.location.href='smart-assessment.html?${isCompleted ? 'session=' + session._id + '&view=results' : session.status === 'in_progress' ? 'session=' + session._id : 'config=' + session.config_id}'"
+                                                ${isExpired && !isCompleted ? 'disabled' : ''}>
+                                                ${isCompleted ? '📊 View Results' : isExpired ? 'Expired' : session.status === 'in_progress' ? '▶️ Resume Assessment' : '▶️ Start Assessment'}
                                             </button>
                                         </div>
                                     `;
@@ -1743,9 +1771,9 @@ async function loadCandidateAnalytics() {
                         <div class="strength-tips">
                             <h4>Profile Completion Tips:</h4>
                             <ul>
-                                ${!profile.resume_path ? '<li>✕ Upload your resume</li>' : '<li>✓ Resume uploaded</li>'}
+                                ${!(profile.resume_file || profile.resume_uploaded) ? '<li>✕ Upload your resume</li>' : '<li>✓ Resume uploaded</li>'}
                                 ${!profile.skills || profile.skills.length === 0 ? '<li>✕ Add your skills</li>' : '<li>✓ Skills added (' + profile.skills.length + ')</li>'}
-                                ${!profile.experience ? '<li>✕ Add work experience</li>' : '<li>✓ Experience added</li>'}
+                                ${!profile.experience_years ? '<li>✕ Add work experience</li>' : '<li>✓ Experience: ' + profile.experience_years + ' years</li>'}
                                 ${!profile.education ? '<li>✕ Add education details</li>' : '<li>✓ Education added</li>'}
                                 ${!profile.phone ? '<li>✕ Add phone number</li>' : '<li>✓ Phone number added</li>'}
                             </ul>

@@ -307,7 +307,9 @@ class EmailService:
         return self.send_email(to_email, subject, html_content, text_content)
     
     def send_status_update_email(self, to_email: str, candidate_name: str, job_title: str, 
-                                 new_status: str, note: Optional[str] = None) -> bool:
+                                 new_status: str, note: Optional[str] = None,
+                                 interview_date: Optional[str] = None,
+                                 meeting_link: Optional[str] = None) -> bool:
         """Send status update notification to candidate"""
         status_messages = {
             'shortlisted': 'Congratulations! You have been shortlisted! 🎉',
@@ -318,13 +320,18 @@ class EmailService:
         
         subject = f"{status_messages.get(new_status, 'Application Status Update')}: {job_title}"
         
-        html_content = self._get_status_update_template(candidate_name, job_title, new_status, note)
+        html_content = self._get_status_update_template(
+            candidate_name, job_title, new_status, note,
+            interview_date=interview_date, meeting_link=meeting_link
+        )
         text_content = f"""
         Hi {candidate_name},
         
         Your application for {job_title} has been updated to: {new_status.upper()}
         
         {f'Note: {note}' if note else ''}
+        {f'Interview Date: {interview_date}' if interview_date else ''}
+        {f'Meeting Link: {meeting_link}' if meeting_link else ''}
         
         Best regards,
         Smart Hiring Team
@@ -679,7 +686,8 @@ class EmailService:
         """
         return self._get_base_template(content)
     
-    def _get_status_update_template(self, candidate_name: str, job_title: str, new_status: str, note: Optional[str]) -> str:
+    def _get_status_update_template(self, candidate_name: str, job_title: str, new_status: str, note: Optional[str],
+                                     interview_date: Optional[str] = None, meeting_link: Optional[str] = None) -> str:
         """Status update email template"""
         status_messages = {
             'shortlisted': ('🎉 Congratulations!', 'You have been shortlisted for the next round.'),
@@ -690,6 +698,17 @@ class EmailService:
         
         title, message = status_messages.get(new_status, ('Status Update', 'Your application status has been updated.'))
         
+        # Build interview details block if applicable
+        interview_details = ''
+        if new_status == 'interviewed' and (interview_date or meeting_link):
+            interview_details = '<div style="background: #f0fdf4; padding: 16px; border-radius: 12px; margin: 16px 0; border-left: 4px solid #10b981;">'
+            interview_details += '<h3 style="margin: 0 0 8px; color: #065f46;">📅 Interview Details</h3>'
+            if interview_date:
+                interview_details += f'<p style="margin: 4px 0;"><strong>Date & Time:</strong> {interview_date}</p>'
+            if meeting_link:
+                interview_details += f'<p style="margin: 4px 0;"><strong>Meeting Link:</strong> <a href="{meeting_link}" style="color: #4F46E5; font-weight: 600;">{meeting_link}</a></p>'
+            interview_details += '</div>'
+
         content = f"""
             <h2>{title}</h2>
             <p>Hi <strong>{candidate_name}</strong>,</p>
@@ -698,6 +717,7 @@ class EmailService:
             <div class="status-badge status-{new_status}">
                 {new_status.upper()}
             </div>
+            {interview_details}
             {f'<p><strong>Note from recruiter:</strong><br>{note}</p>' if note else ''}
             <p>
                 <a href="{self.base_url}" class="button">

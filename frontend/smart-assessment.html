@@ -708,8 +708,41 @@
                 monacoReady = true;
             });
 
+            const viewMode = urlParams.get('view');
+
             // ── Boot ──
-            if (configId) {
+            if (viewMode === 'results' && sessionId) {
+                // View results of a completed session
+                (async () => {
+                    try {
+                        const resp = await apiFetch(`/smart-assessments/sessions/${sessionId}/results`);
+                        if (!resp || !resp.ok) {
+                            const errData = resp ? await resp.json().catch(() => ({})) : {};
+                            throw new Error(errData.error || `HTTP ${resp?.status || 'unknown'}`);
+                        }
+                        const data = await resp.json();
+                        if (data && data.session) {
+                            const s = data.session;
+                            showResults({
+                                results: s.results || {},
+                                question_scores: s.question_scores || {},
+                                detailed_analytics: s.detailed_analytics || {},
+                                questions: s.questions || data.questions || [],
+                            });
+                        } else {
+                            document.getElementById('saLoading').innerHTML = `
+                                <h2>Results Not Available</h2>
+                                <p style="color:var(--sa-text-muted);">${data?.error || 'Could not load results.'}</p>
+                                <a href="index.html" class="sa-btn sa-btn-primary" style="margin-top:16px;">← Back to Dashboard</a>`;
+                        }
+                    } catch (err) {
+                        document.getElementById('saLoading').innerHTML = `
+                            <h2>Error Loading Results</h2>
+                            <p style="color:var(--sa-text-muted);">${err.message || 'Unknown error'}</p>
+                            <a href="index.html" class="sa-btn sa-btn-primary" style="margin-top:16px;">← Back to Dashboard</a>`;
+                    }
+                })();
+            } else if (configId) {
                 startAssessment(configId);
             } else if (sessionId) {
                 resumeSession(sessionId);
@@ -780,8 +813,25 @@
                     const data = await resp.json();
                     const session = data.session;
 
+                    // If session has no questions (assigned but not started), redirect to start
+                    const qs = session.questions || [];
+                    if (qs.length === 0 && session.config_id) {
+                        console.log('[Assessment] Session has 0 questions, redirecting to start...');
+                        await startAssessment(session.config_id);
+                        return;
+                    }
+
+                    // If session is completed, show results directly
+                    if (session.status === 'completed') {
+                        showResults({
+                            results: session.results || {},
+                            question_scores: session.question_scores || {},
+                        });
+                        return;
+                    }
+
                     sessionId = sid;
-                    questions = session.questions || [];
+                    questions = qs;
                     answers = session.answers || {};
                     timeSpent = session.time_spent || {};
                     sessionData = session;
@@ -790,9 +840,17 @@
                     // Restore remaining time — prefer server-persisted remaining_seconds
                     if (typeof session.remaining_seconds === 'number' && session.remaining_seconds > 0) {
                         remainingSeconds = session.remaining_seconds;
+                    } else if (session.started_at && session.duration_minutes) {
+                        // Calculate from started_at + duration (not expires_at which may be the assignment expiry)
+                        const started = new Date(session.started_at);
+                        const durationMs = (session.duration_minutes || 60) * 60 * 1000;
+                        remainingSeconds = Math.max(0, Math.floor((started.getTime() + durationMs - Date.now()) / 1000));
                     } else if (session.expires_at) {
                         const expires = new Date(session.expires_at);
-                        remainingSeconds = Math.max(0, Math.floor((expires - Date.now()) / 1000));
+                        const diff = Math.floor((expires - Date.now()) / 1000);
+                        // Cap at duration_minutes to avoid showing days-worth of time
+                        const maxSeconds = (session.duration_minutes || 60) * 60;
+                        remainingSeconds = Math.max(0, Math.min(diff, maxSeconds));
                     } else {
                         remainingSeconds = 3600;
                     }
@@ -1325,11 +1383,100 @@
 
                     ${strengthsHTML}
 
+                    ${buildQASection(data)}
+
                     <div style="margin-top:32px;">
                         <a href="index.html" class="sa-btn sa-btn-primary">← Back to Dashboard</a>
                     </div>
                 </div>
             `;
+            }
+
+            // ── Build Q&A Detail Section ──
+            function buildQASection(data) {
+                const questions = data.questions || [];
+                const questionScores = data.question_scores || {};
+                const analytics = (data.detailed_analytics || {}).per_question || [];
+                if (!questions.length) return '';
+
+                let html = `<div style="margin-top:32px;text-align:left;width:100%;max-width:800px;">
+                    <h2 style="margin-bottom:16px;border-bottom:2px solid var(--sa-border);padding-bottom:8px;">
+                        📝 Questions & Your Answers
+                    </h2>`;
+
+                questions.forEach((q, i) => {
+                    const qid = q.id || String(i);
+                    const scoreInfo = questionScores[qid] || {};
+                    const earned = scoreInfo.earned || 0;
+                    const maxPts = scoreInfo.max || q.points || 10;
+                    const pct = maxPts > 0 ? Math.round((earned / maxPts) * 100) : 0;
+                    const isGood = pct >= 50;
+                    const analyticQ = analytics.find(a => a.question_id === qid) || {};
+                    const timeS = analyticQ.time_spent_seconds || 0;
+
+                    // Find candidate answer
+                    const answer = q.candidate_answer || q.answer || '';
+                    const qType = (q.type || 'unknown').toUpperCase();
+                    const difficulty = (q.difficulty || 'medium').toUpperCase();
+
+                    const diffColor = difficulty === 'HARD' ? 'var(--sa-danger)' : difficulty === 'EASY' ? 'var(--sa-success)' : 'var(--sa-warning, #f59e0b)';
+
+                    html += `
+                    <div style="background:var(--sa-card-bg);border:1px solid var(--sa-border);border-radius:12px;padding:20px;margin-bottom:16px;position:relative;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+                            <div style="display:flex;align-items:center;gap:8px;">
+                                <span style="font-weight:700;font-size:15px;">Q${i + 1}.</span>
+                                <span style="background:var(--sa-primary);color:#fff;padding:2px 8px;border-radius:12px;font-size:11px;">${qType}</span>
+                                <span style="background:${diffColor};color:#fff;padding:2px 8px;border-radius:12px;font-size:11px;">${difficulty}</span>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:12px;">
+                                ${timeS > 0 ? `<span style="font-size:12px;color:var(--sa-text-muted);">⏱ ${Math.floor(timeS/60)}m ${timeS%60}s</span>` : ''}
+                                <span style="font-weight:700;color:${isGood ? 'var(--sa-success)' : 'var(--sa-danger)'};">${earned}/${maxPts} pts</span>
+                            </div>
+                        </div>
+
+                        <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">${escapeHtml(q.question || q.text || '')}</p>
+
+                        ${q.options && q.options.length ? `
+                            <div style="margin-bottom:12px;">
+                                ${q.options.map((opt, oi) => {
+                                    const optLetter = String.fromCharCode(65 + oi);
+                                    const isSelected = answer === optLetter || answer === opt;
+                                    const isCorrectOpt = q.correct_answer === optLetter || q.correct_answer === opt;
+                                    let optStyle = 'padding:6px 12px;border-radius:6px;margin:4px 0;font-size:13px;';
+                                    if (isSelected && isCorrectOpt) optStyle += 'background:#dcfce7;border:1px solid #22c55e;';
+                                    else if (isSelected) optStyle += 'background:#fef2f2;border:1px solid #ef4444;';
+                                    else if (isCorrectOpt) optStyle += 'background:#f0fdf4;border:1px solid #86efac;';
+                                    else optStyle += 'background:var(--sa-bg);border:1px solid var(--sa-border);';
+                                    return `<div style="${optStyle}">${isSelected ? '● ' : '○ '}${escapeHtml(opt)}${isCorrectOpt ? ' ✓' : ''}${isSelected && !isCorrectOpt ? ' ✗' : ''}</div>`;
+                                }).join('')}
+                            </div>
+                        ` : ''}
+
+                        ${(qType === 'CODING' || qType === 'CODE') && answer ? `
+                            <div style="margin-bottom:8px;">
+                                <strong style="font-size:12px;color:var(--sa-text-muted);">Your Code:</strong>
+                                <pre style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:8px;overflow-x:auto;font-size:13px;margin-top:4px;">${escapeHtml(answer)}</pre>
+                            </div>
+                        ` : ''}
+
+                        ${qType === 'SHORT_ANSWER' && answer ? `
+                            <div style="margin-bottom:8px;">
+                                <strong style="font-size:12px;color:var(--sa-text-muted);">Your Answer:</strong>
+                                <div style="background:var(--sa-bg);padding:10px;border-radius:8px;border:1px solid var(--sa-border);margin-top:4px;font-size:13px;">${escapeHtml(answer)}</div>
+                            </div>
+                        ` : ''}
+
+                        ${scoreInfo.feedback ? `
+                            <div style="margin-top:8px;padding:8px 12px;background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;font-size:12px;color:#92400e;">
+                                💡 ${escapeHtml(scoreInfo.feedback)}
+                            </div>
+                        ` : ''}
+                    </div>`;
+                });
+
+                html += '</div>';
+                return html;
             }
 
             // ── Utility ──

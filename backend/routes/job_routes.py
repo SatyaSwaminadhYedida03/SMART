@@ -75,6 +75,38 @@ def create_job():
         
         print(f"✅ Job created with ID: {job_id}")
         
+        # ── AUTO-CREATE assessment config for this job ─────────────────────
+        assessment_config_id = None
+        try:
+            from datetime import timedelta
+            job_title = data['title']
+            assessment_config = {
+                'job_id': job_id,
+                'recruiter_id': user_id,
+                'title': f"Assessment: {job_title}",
+                'job_role': job_title,
+                'description': f"Auto-generated skill assessment for {job_title}",
+                'required_skills': job_skills,
+                'total_questions': 15,
+                'duration_minutes': 30,
+                'passing_score': 60,
+                'max_attempts': 3,
+                'difficulty': data.get('job_level', 'ENTRY').lower(),
+                'question_types': ['mcq', 'aptitude', 'coding'],
+                'show_results': True,
+                'negative_marking': False,
+                'is_active': True,
+                'auto_generated': True,
+                'sessions_count': 0,
+                'created_at': datetime.utcnow(),
+                'updated_at': datetime.utcnow(),
+            }
+            result_cfg = db['assessment_configs'].insert_one(assessment_config)
+            assessment_config_id = str(result_cfg.inserted_id)
+            print(f"📝 Auto-created assessment config: {assessment_config_id}")
+        except Exception as cfg_err:
+            print(f"⚠️ Auto assessment config creation failed: {cfg_err}")
+
         # Send job posting confirmation email to recruiter
         email_sent = False
         try:
@@ -98,7 +130,8 @@ def create_job():
             'message': 'Job created successfully',
             'job_id': job_id,
             'required_skills': job_skills,
-            'email_sent': email_sent
+            'email_sent': email_sent,
+            'assessment_config_id': assessment_config_id
         }), 201
         
     except Exception as e:
@@ -319,25 +352,24 @@ def get_company_applications():
         ).sort('applied_date', -1))
         
         # Enrich applications with job and candidate information
+        from backend.utils.candidate_id import generate_candidate_display_id
         for app in applications:
             app['_id'] = str(app['_id'])
             job_info = job_map.get(app['job_id'], {})
             app['job_title'] = job_info.get('title', 'Unknown Job')
             app['company_name'] = job_info.get('company_name', '')
             
-            # Get candidate information
+            # Get candidate information — anonymized with SH-ID
             candidate_id = app.get('candidate_id')
             if candidate_id:
-                candidate_user = users_collection.find_one({'_id': ObjectId(candidate_id)})
-                if candidate_user:
-                    app['candidate_name'] = candidate_user.get('full_name', 'Unknown')
-                    app['candidate_email'] = candidate_user.get('email', '')
-                else:
-                    app['candidate_name'] = 'Unknown'
-                    app['candidate_email'] = ''
+                display_id = generate_candidate_display_id(candidate_id)
+                app['candidate_name'] = display_id
+                app['candidate_email'] = ''  # Never expose email
+                app['candidate_display_id'] = display_id
             else:
-                app['candidate_name'] = 'Unknown'
+                app['candidate_name'] = 'SH-0000'
                 app['candidate_email'] = ''
+                app['candidate_display_id'] = 'SH-0000'
             
             # Ensure dates are properly formatted
             if 'applied_date' in app:

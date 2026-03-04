@@ -341,6 +341,33 @@ def login():
         traceback.print_exc()
         return jsonify({'error': 'Login failed. Please try again.'}), 500
 
+
+@bp.route('/validate', methods=['GET'])
+@jwt_required()
+def validate_token():
+    """Validate that the current JWT token is still valid.
+    
+    Called by the frontend on page load to prevent stale sessions
+    from auto-redirecting to a dashboard without proper authentication.
+    """
+    try:
+        current_user = get_jwt_identity()
+        user_id = current_user if isinstance(current_user, str) else current_user.get('user_id', current_user)
+
+        db = get_db()
+        user = db['users'].find_one({'_id': ObjectId(user_id)})
+        if not user:
+            return jsonify({'valid': False, 'error': 'User not found'}), 401
+
+        return jsonify({
+            'valid': True,
+            'role': user.get('role'),
+            'user_id': str(user['_id'])
+        }), 200
+    except Exception as e:
+        return jsonify({'valid': False, 'error': str(e)}), 401
+
+
 @bp.route('/profile', methods=['GET'])
 @jwt_required()
 def get_profile():

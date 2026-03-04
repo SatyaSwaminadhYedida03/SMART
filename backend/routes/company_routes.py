@@ -123,6 +123,38 @@ def update_application_status(application_id):
                 update_data['meeting_link'] = meeting_link
             update_data['interview_scheduled'] = True
             update_data['interview_type'] = interview_type
+
+            # Save to dedicated interview_schedules collection for tracking
+            try:
+                db['interview_schedules'].insert_one({
+                    'application_id': application_id,
+                    'candidate_id': str(application.get('candidate_id', '')),
+                    'job_id': str(application.get('job_id', '')),
+                    'scheduled_by': user_id,
+                    'interview_date': interview_date,
+                    'interview_type': interview_type,
+                    'meeting_link': meeting_link or '',
+                    'status': 'scheduled',
+                    'created_at': datetime.utcnow(),
+                })
+            except Exception:
+                pass
+
+            # Notify candidate about interview scheduling
+            try:
+                from backend.services.notification_service import notification_service
+                cid = str(application.get('candidate_id', ''))
+                job_doc = db['jobs'].find_one({'_id': ObjectId(application.get('job_id'))})
+                jtitle = job_doc.get('title', 'Job') if job_doc else 'Job'
+                notification_service.notify_interview_scheduled(
+                    candidate_id=cid,
+                    job_title=jtitle,
+                    interview_date=interview_date or '',
+                    meeting_link=meeting_link or '',
+                    interview_type=interview_type,
+                )
+            except Exception:
+                pass
         
         # Update application
         result = applications_collection.update_one(
@@ -186,7 +218,24 @@ def update_application_status(application_id):
                     )
         except Exception as email_error:
             print(f"⚠️ Status update email failed: {email_error}")
-        
+
+        # In-app notification for candidate
+        try:
+            from backend.services.notification_service import notification_service
+            candidate_id_notif = str(application.get('candidate_id', ''))
+            job_title_notif = job.get('title', 'Job') if job else 'Job'
+            if candidate_id_notif:
+                notification_service.notify_status_change(
+                    candidate_id=candidate_id_notif,
+                    job_title=job_title_notif,
+                    old_status=old_status,
+                    new_status=new_status,
+                    job_id=str(application.get('job_id', '')),
+                    application_id=application_id,
+                )
+        except Exception as notif_err:
+            print(f"⚠️ In-app notification failed: {notif_err}")
+
         return jsonify({
             'message': 'Status updated successfully',
             'new_status': new_status,
@@ -242,7 +291,18 @@ def get_application_history(application_id):
         return jsonify({
             'application_id': application_id,
             'current_status': application.get('status', 'pending'),
-            'history': status_history
+            'history': status_history,
+            'application': {
+                'candidate_id': str(application.get('candidate_id', '')),
+                'job_id': str(application.get('job_id', '')),
+                'status': application.get('status', 'pending'),
+                'applied_date': application.get('applied_date').isoformat() if application.get('applied_date') else None,
+                'overall_score': application.get('overall_score', 0),
+                'skill_match_score': application.get('skill_match_score', 0),
+                'matched_skills': application.get('matched_skills', []),
+                'meeting_link': application.get('meeting_link', ''),
+                'interview_type': application.get('interview_type', ''),
+            }
         }), 200
         
     except Exception as e:
@@ -290,7 +350,7 @@ def get_application_stats():
         # Calculate statistics
         stats = {
             'total': len(applications),
-            'pending': len([a for a in applications if a.get('status') == 'pending']),
+            'pending': len([a for a in applications if a.get('status') in ('pending', 'submitted', 'applied', 'review', 'under_review')]),
             'shortlisted': len([a for a in applications if a.get('status') == 'shortlisted']),
             'interviewed': len([a for a in applications if a.get('status') == 'interviewed']),
             'hired': len([a for a in applications if a.get('status') == 'hired']),
@@ -420,11 +480,14 @@ def get_ranked_candidates(job_id):
                 applied_date_str = datetime.utcnow().isoformat()
             
             # Add to ranked list
+            from backend.utils.candidate_id import generate_candidate_display_id
+            display_id = generate_candidate_display_id(candidate_id)
             ranked_candidates.append({
                 'application_id': str(app['_id']),
                 'candidate_id': candidate_id,
-                'candidate_name': user.get('full_name', 'Unknown'),
-                'candidate_email': user.get('email', ''),
+                'candidate_name': display_id,
+                'candidate_email': '',  # Anonymized
+                'candidate_display_id': display_id,
                 'applied_date': applied_date_str,
                 'status': app.get('status', 'pending'),
                 'scores': {

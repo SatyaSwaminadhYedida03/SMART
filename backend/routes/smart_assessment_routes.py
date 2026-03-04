@@ -484,6 +484,94 @@ def upload_snapshot():
         return jsonify({"error": str(e)}), 500
 
 
+# ── Bulk Assessment Assignment ───────────────────────────────────────
+@bp.route("/bulk-assign", methods=["POST"])
+@jwt_required()
+@require_permission(Permissions.CREATE_ASSESSMENT)
+def bulk_assign():
+    """
+    Assign an assessment to multiple candidates at once.
+    Body: { config_id, candidate_ids: [...], job_id? }
+    Creates 'assigned' sessions for each candidate.
+    """
+    try:
+        user_id, role = _get_user_info(get_jwt_identity())
+        if role not in ("company", "admin"):
+            return jsonify({"error": "Only company/admin can bulk-assign"}), 403
+
+        data = request.get_json(force=True)
+        config_id = data.get("config_id")
+        candidate_ids = data.get("candidate_ids", [])
+        job_id = data.get("job_id")
+
+        if not config_id or not candidate_ids:
+            return jsonify({"error": "config_id and candidate_ids[] required"}), 400
+
+        db = get_db()
+        cfg = db["assessment_configs"].find_one({"_id": ObjectId(config_id)})
+        if not cfg or not cfg.get("is_active"):
+            return jsonify({"error": "Assessment config not found or inactive"}), 404
+
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        assigned_count = 0
+        skipped = []
+
+        for cid in candidate_ids:
+            # Skip if already assigned or has an existing in-progress/completed session
+            existing = db["smart_sessions"].find_one({
+                "config_id": config_id,
+                "candidate_id": cid,
+                "status": {"$in": ["assigned", "in_progress", "completed"]},
+            })
+            if existing:
+                skipped.append(cid)
+                continue
+
+            session_doc = {
+                "config_id": config_id,
+                "candidate_id": cid,
+                "status": "assigned",
+                "created_at": now,
+                "assigned_by": user_id,
+            }
+            if job_id:
+                session_doc["job_id"] = job_id
+
+            # Link application if exists
+            app_filter = {"candidate_id": cid}
+            if job_id:
+                app_filter["job_id"] = job_id
+            application = db["applications"].find_one(app_filter, sort=[("created_at", -1)])
+            if application:
+                session_doc["application_id"] = str(application["_id"])
+
+            db["smart_sessions"].insert_one(session_doc)
+            assigned_count += 1
+
+            # Send notification
+            try:
+                from backend.services.notification_service import notification_service
+                notification_service.notify_assessment_assigned(
+                    candidate_id=cid,
+                    assessment_title=cfg.get("title", "Assessment"),
+                    config_id=config_id,
+                )
+            except Exception:
+                pass
+
+        return jsonify({
+            "message": f"Assigned to {assigned_count} candidates",
+            "assigned": assigned_count,
+            "skipped": len(skipped),
+            "skipped_ids": skipped,
+        }), 200
+
+    except Exception as e:
+        logger.error("bulk_assign error: %s", e, exc_info=True)
+        return jsonify({"error": str(e)}), 500
+
+
 @bp.route("/sessions/<config_id>/start", methods=["POST"])
 @jwt_required()
 @require_permission(Permissions.VIEW_ASSESSMENT)
@@ -514,6 +602,25 @@ def start_session(config_id):
         if completed_count >= cfg.get("max_attempts", 1):
             return jsonify({"error": "Maximum attempts reached"}), 400
 
+        # ── Rate Limiting: cooldown between attempts ──────────────────
+        COOLDOWN_MINUTES = cfg.get("cooldown_minutes", 30)
+        if completed_count > 0:
+            from datetime import timezone
+            last_completed = db["smart_sessions"].find_one(
+                {"config_id": config_id, "candidate_id": user_id, "status": "completed"},
+                sort=[("completed_at", -1)]
+            )
+            if last_completed and last_completed.get("completed_at"):
+                import datetime as _dt
+                elapsed = _dt.datetime.now(_dt.timezone.utc) - last_completed["completed_at"].replace(tzinfo=_dt.timezone.utc)
+                remaining = COOLDOWN_MINUTES * 60 - elapsed.total_seconds()
+                if remaining > 0:
+                    mins_left = int(remaining // 60) + 1
+                    return jsonify({
+                        "error": f"Please wait {mins_left} minute(s) before retrying this assessment.",
+                        "cooldown_remaining_seconds": int(remaining)
+                    }), 429
+
         # Check for existing in-progress session
         existing = db["smart_sessions"].find_one({
             "config_id": config_id,
@@ -528,6 +635,16 @@ def start_session(config_id):
                 q.pop("hidden_test_cases", None)
                 q.pop("explanation", None)
             return jsonify({"message": "Resuming existing session", "session": existing}), 200
+
+        # Check for pre-assigned session (from auto-assign on apply)
+        assigned = db["smart_sessions"].find_one({
+            "config_id": config_id,
+            "candidate_id": user_id,
+            "status": "assigned",
+        })
+        # We'll carry over application_id and job_id from the assigned session
+        assigned_application_id = assigned.get("application_id") if assigned else None
+        assigned_job_id = assigned.get("job_id") if assigned else None
 
         # ---- Generate questions ----
         all_questions = []
@@ -626,9 +743,22 @@ def start_session(config_id):
         session_dict['proctoring_events'] = []
         session_dict['proctoring_score'] = 0
         session_dict['blacklist_score'] = 0
+        # Carry over application_id and job_id from auto-assigned session
+        if assigned_application_id:
+            session_dict['application_id'] = assigned_application_id
+        if assigned_job_id:
+            session_dict['job_id'] = assigned_job_id
 
-        result = db["smart_sessions"].insert_one(session_dict)
-        session_id = str(result.inserted_id)
+        # If there was a pre-assigned session, replace it instead of creating new
+        if assigned:
+            db["smart_sessions"].update_one(
+                {"_id": assigned["_id"]},
+                {"$set": session_dict}
+            )
+            session_id = str(assigned["_id"])
+        else:
+            result = db["smart_sessions"].insert_one(session_dict)
+            session_id = str(result.inserted_id)
 
         # Create upload directories for snapshots / recordings
         ensure_session_directories(session_id)
@@ -680,6 +810,14 @@ def get_session(session_id):
             return jsonify({"error": "Unauthorized"}), 403
 
         _serialize_doc(session)
+
+        # Enrich with config details for frontend (timer, title)
+        cfg = db["assessment_configs"].find_one({"_id": ObjectId(session["config_id"])}) if session.get("config_id") else None
+        if cfg:
+            session["duration_minutes"] = cfg.get("duration_minutes", 60)
+            session["config_title"] = cfg.get("title", "")
+            session["config_job_role"] = cfg.get("job_role", "")
+            session["passing_score"] = cfg.get("passing_score", 70)
 
         # Hide answers if session is still in progress
         if session["status"] == "in_progress":
@@ -967,6 +1105,9 @@ def finish_session(session_id):
                     "max_score": float(q.get("points", 10)),
                     "feedback": "Code was not successfully executed",
                 }
+            elif q_type == "sjt":
+                from backend.services.assessment_scoring_engine import score_sjt_question
+                question_scores[q_id] = score_sjt_question(q, str(answer))
             else:
                 # Unknown type — try AI evaluation
                 ai_result = evaluate_answer_with_ai(q, str(answer))
@@ -1042,6 +1183,174 @@ def finish_session(session_id):
         except Exception as e:
             logger.warning("completion email failed: %s", e)
 
+        # ── AUTO-TRANSITION: If passed, auto-schedule interview ──────────
+        try:
+            app_id = session.get("application_id")
+            application = None
+            candidate_id = session["candidate_id"]
+
+            if app_id:
+                application = db["applications"].find_one({"_id": ObjectId(app_id)})
+
+            # Fallback: look up application by candidate_id + job_id
+            if not application and session.get("job_id"):
+                application = db["applications"].find_one({
+                    "candidate_id": candidate_id,
+                    "job_id": session["job_id"],
+                })
+                if application:
+                    app_id = str(application["_id"])
+
+            # Fallback: look up via config's job_id
+            if not application and cfg and cfg.get("job_id"):
+                application = db["applications"].find_one({
+                    "candidate_id": candidate_id,
+                    "job_id": cfg["job_id"],
+                })
+                if application:
+                    app_id = str(application["_id"])
+
+            if application and application.get("status") in ("shortlisted", "pending", "submitted"):
+                job_id = str(application.get("job_id", ""))
+                from backend.routes.audit_routes import log_audit_event
+
+                if final_result.get("passed"):
+                    # ── PASSED: auto-schedule interview ──
+                    from backend.services.video_interview_service import create_interview_session
+                    base_url = request.host_url.rstrip("/")
+                    # Use job's recruiter_id as the scheduler (required to be valid ObjectId)
+                    job_doc = db["jobs"].find_one({"_id": ObjectId(job_id)}) if job_id else None
+                    scheduler_id = (job_doc.get("recruiter_id") if job_doc else None) or candidate_id
+                    interview_session = create_interview_session(
+                        job_id=job_id,
+                        candidate_id=candidate_id,
+                        scheduled_by=scheduler_id,
+                        interview_type="ai_automated",
+                        duration_minutes=90,
+                        base_url=base_url,
+                    )
+                    meeting_link = interview_session.get("meeting_link", "")
+
+                    # Update application status to 'interviewed'
+                    db["applications"].update_one(
+                        {"_id": ObjectId(app_id)},
+                        {"$set": {
+                            "status": "interviewed",
+                            "status_updated_at": datetime.utcnow(),
+                            "status_updated_by": "system",
+                            "interview_scheduled": True,
+                            "interview_type": "ai_automated",
+                            "meeting_link": meeting_link,
+                        },
+                        "$push": {
+                            "status_history": {
+                                "status": "interviewed",
+                                "changed_by": "system",
+                                "changed_at": datetime.utcnow(),
+                                "note": f"Auto-scheduled after passing assessment (score: {final_result.get('percentage', 0):.0f}%)",
+                                "previous_status": application.get("status", "shortlisted"),
+                            }
+                        }},
+                    )
+                    log_audit_event(
+                        event_type="status_changed",
+                        user_id="system",
+                        job_id=job_id,
+                        candidate_id=candidate_id,
+                        application_id=app_id,
+                        details={
+                            "old_status": application.get("status"),
+                            "new_status": "interviewed",
+                            "note": "Auto-scheduled interview after assessment passed",
+                            "automated": True,
+                            "assessment_score": final_result.get("percentage", 0),
+                        },
+                    )
+
+                    # Send interview invitation email
+                    try:
+                        candidate_user = db["users"].find_one({"_id": ObjectId(candidate_id)})
+                        job = db["jobs"].find_one({"_id": ObjectId(job_id)})
+                        if candidate_user and job:
+                            from backend.utils.email_service import email_service as _email_svc
+                            _email_svc.send_status_update_email(
+                                to_email=candidate_user.get("email", ""),
+                                candidate_name=candidate_user.get("full_name", "Candidate"),
+                                job_title=job.get("title", "Position"),
+                                new_status="interviewed",
+                                note=f"Congratulations! You passed the assessment with {final_result.get('percentage', 0):.0f}%. Your interview has been scheduled.",
+                                meeting_link=meeting_link,
+                            )
+                    except Exception as inv_err:
+                        logger.warning("Interview invitation email failed: %s", inv_err)
+
+                    logger.info(
+                        "Auto-scheduled interview for candidate=%s, app=%s, score=%.0f%%",
+                        candidate_id[:8], app_id, final_result.get("percentage", 0),
+                    )
+                else:
+                    # ── FAILED: auto-reject if no attempts remaining ──
+                    remaining = session.get("attempts_remaining", 0)
+                    if remaining <= 1:
+                        reject_reason = (
+                            f"Auto-rejected: assessment failed "
+                            f"(score: {final_result.get('percentage', 0):.0f}%, "
+                            f"required: {cfg.get('passing_score', 60) if cfg else 60}%)"
+                        )
+                        db["applications"].update_one(
+                            {"_id": ObjectId(app_id)},
+                            {"$set": {
+                                "status": "rejected",
+                                "status_updated_at": datetime.utcnow(),
+                                "status_updated_by": "system",
+                                "auto_status_reason": reject_reason,
+                            },
+                            "$push": {
+                                "status_history": {
+                                    "status": "rejected",
+                                    "changed_by": "system",
+                                    "changed_at": datetime.utcnow(),
+                                    "note": reject_reason,
+                                    "previous_status": application.get("status"),
+                                }
+                            }},
+                        )
+                        log_audit_event(
+                            event_type="status_changed",
+                            user_id="system",
+                            job_id=job_id,
+                            candidate_id=candidate_id,
+                            application_id=app_id,
+                            details={
+                                "old_status": application.get("status"),
+                                "new_status": "rejected",
+                                "note": reject_reason,
+                                "automated": True,
+                                "assessment_score": final_result.get("percentage", 0),
+                            },
+                        )
+                        logger.info(
+                            "Auto-rejected candidate=%s, app=%s, score=%.0f%%",
+                            candidate_id[:8], app_id, final_result.get("percentage", 0),
+                        )
+        except Exception as auto_err:
+            logger.warning("Auto transition after assessment failed (non-blocking): %s", auto_err)
+
+        # ── AUTO FAIRNESS REPORT ──
+        try:
+            from backend.services.auto_fairness import trigger_fairness_report
+            _job_id_for_fairness = None
+            if cfg and cfg.get("job_id"):
+                _job_id_for_fairness = str(cfg["job_id"])
+            if _job_id_for_fairness:
+                trigger_fairness_report(
+                    job_id=_job_id_for_fairness,
+                    trigger_event="assessment_completed",
+                    candidate_id=candidate_id,
+                )
+        except Exception as fr_err:
+            logger.warning("Auto fairness report trigger failed: %s", fr_err)
+
         return jsonify({
             "message": "Assessment completed",
             "results": final_result,
@@ -1093,7 +1402,7 @@ def my_sessions():
 @jwt_required()
 @require_permission(Permissions.VIEW_ASSESSMENT)
 def session_results(session_id):
-    """Get detailed results for a completed session."""
+    """Get detailed results for a completed session with per-question analytics."""
     try:
         user_id, role = _get_user_info(get_jwt_identity())
         db = get_db()
@@ -1115,6 +1424,82 @@ def session_results(session_id):
         cfg = db["assessment_configs"].find_one({"_id": ObjectId(session["config_id"])}) if session.get("config_id") else None
         session["config_title"] = cfg.get("title", "") if cfg else ""
         session["config_job_role"] = cfg.get("job_role", "") if cfg else ""
+
+        # ── Enhanced Result Analytics ──
+        questions = session.get("questions", [])
+        answers = session.get("answers", {})
+        time_spent = session.get("time_spent", {})
+        question_scores = session.get("question_scores", {})
+
+        # Merge candidate answers into questions for the frontend
+        for i, q in enumerate(questions):
+            qid = q.get("id", str(i))
+            q["candidate_answer"] = answers.get(qid, "")
+        session["questions"] = questions
+
+        per_question_analytics = []
+        type_stats = {}  # {type: {correct: N, total: N, total_time: N}}
+
+        for i, q in enumerate(questions):
+            qid = q.get("id", str(i))
+            q_type = q.get("type", "unknown")
+            score_info = question_scores.get(qid, {})
+            time_s = time_spent.get(qid, 0)
+            earned = score_info.get("earned", 0)
+            max_pts = score_info.get("max", q.get("points", 10))
+            is_correct = earned >= max_pts * 0.5  # partial credit threshold
+
+            per_question_analytics.append({
+                "question_number": i + 1,
+                "question_id": qid,
+                "type": q_type,
+                "topic": q.get("topic", q.get("skill", "")),
+                "difficulty": q.get("difficulty", "medium"),
+                "earned_score": earned,
+                "max_score": max_pts,
+                "time_spent_seconds": time_s,
+                "correct": is_correct,
+            })
+
+            if q_type not in type_stats:
+                type_stats[q_type] = {"correct": 0, "total": 0, "total_time": 0, "earned": 0, "max": 0}
+            type_stats[q_type]["total"] += 1
+            type_stats[q_type]["total_time"] += time_s
+            type_stats[q_type]["earned"] += earned
+            type_stats[q_type]["max"] += max_pts
+            if is_correct:
+                type_stats[q_type]["correct"] += 1
+
+        # Skill-area strengths & weaknesses
+        skill_performance = {}
+        for qa in per_question_analytics:
+            skill = qa.get("topic") or qa.get("type", "general")
+            if skill not in skill_performance:
+                skill_performance[skill] = {"correct": 0, "total": 0}
+            skill_performance[skill]["total"] += 1
+            if qa["correct"]:
+                skill_performance[skill]["correct"] += 1
+
+        strengths = [s for s, v in skill_performance.items() if v["total"] > 0 and v["correct"] / v["total"] >= 0.7]
+        weaknesses = [s for s, v in skill_performance.items() if v["total"] > 0 and v["correct"] / v["total"] < 0.4]
+
+        session["detailed_analytics"] = {
+            "per_question": per_question_analytics,
+            "type_breakdown": {
+                t: {
+                    "correct": s["correct"],
+                    "total": s["total"],
+                    "accuracy": round(s["correct"] / s["total"] * 100) if s["total"] else 0,
+                    "avg_time_seconds": round(s["total_time"] / s["total"]) if s["total"] else 0,
+                    "earned": s["earned"],
+                    "max": s["max"],
+                }
+                for t, s in type_stats.items()
+            },
+            "skill_strengths": strengths,
+            "skill_weaknesses": weaknesses,
+            "total_time_seconds": sum(time_spent.values()) if time_spent else 0,
+        }
 
         return jsonify({"session": session}), 200
     except Exception as e:
@@ -1170,13 +1555,16 @@ def hr_dashboard():
             verdicts[v] = verdicts.get(v, 0) + 1
 
         # Top performers (top 10 by score)
+        from backend.utils.candidate_id import generate_candidate_display_id
         sorted_sessions = sorted(sessions, key=lambda x: x.get("final_percentage", 0), reverse=True)
         top_performers = []
         for s in sorted_sessions[:10]:
-            candidate = db["users"].find_one({"_id": ObjectId(s["candidate_id"])}) if s.get("candidate_id") else None
+            cid = s.get("candidate_id", "")
+            display_id = generate_candidate_display_id(cid) if cid else "SH-0000"
             top_performers.append({
-                "candidate_name": candidate.get("name", "Unknown") if candidate else "Unknown",
-                "candidate_email": candidate.get("email", "") if candidate else "",
+                "candidate_name": display_id,
+                "candidate_email": "",
+                "candidate_display_id": display_id,
                 "score": s.get("final_percentage", 0),
                 "verdict": s.get("verdict", ""),
                 "session_id": str(s["_id"]),
@@ -1187,11 +1575,13 @@ def hr_dashboard():
         recent = sorted(sessions, key=lambda x: x.get("completed_at", datetime.min), reverse=True)[:20]
         recent_sessions = []
         for s in recent:
-            candidate = db["users"].find_one({"_id": ObjectId(s["candidate_id"])}) if s.get("candidate_id") else None
+            cid_recent = s.get("candidate_id", "")
+            display_id_recent = generate_candidate_display_id(cid_recent) if cid_recent else "SH-0000"
             cfg = next((c for c in configs if str(c["_id"]) == s.get("config_id")), None)
             recent_sessions.append({
                 "session_id": str(s["_id"]),
-                "candidate_name": candidate.get("name", "Unknown") if candidate else "Unknown",
+                "candidate_name": display_id_recent,
+                "candidate_display_id": display_id_recent,
                 "assessment_title": cfg.get("title", "Unknown") if cfg else "Unknown",
                 "score": s.get("final_percentage", 0),
                 "verdict": s.get("verdict", ""),
@@ -1230,10 +1620,13 @@ def review_session(session_id):
 
         _serialize_doc(session)
 
-        # Enrich with candidate info
-        candidate = db["users"].find_one({"_id": ObjectId(session["candidate_id"])}) if session.get("candidate_id") else None
-        session["candidate_name"] = candidate.get("name", "Unknown") if candidate else "Unknown"
-        session["candidate_email"] = candidate.get("email", "") if candidate else ""
+        # Enrich with candidate info — anonymized
+        from backend.utils.candidate_id import generate_candidate_display_id
+        cid_review = session.get("candidate_id", "")
+        display_id_review = generate_candidate_display_id(cid_review) if cid_review else "SH-0000"
+        session["candidate_name"] = display_id_review
+        session["candidate_email"] = ""
+        session["candidate_display_id"] = display_id_review
 
         # Enrich with config info
         cfg = db["assessment_configs"].find_one({"_id": ObjectId(session["config_id"])}) if session.get("config_id") else None
@@ -1535,7 +1928,7 @@ def download_audit_report(session_id):
     """
     try:
         user_id, role = _get_user_info(get_jwt_identity())
-        if role not in ("recruiter", "admin"):
+        if role not in ("recruiter", "admin", "company"):
             return jsonify({"error": "Unauthorized"}), 403
 
         db = get_db()
@@ -1543,9 +1936,10 @@ def download_audit_report(session_id):
         if not session:
             return jsonify({"error": "Session not found"}), 404
 
-        # Ownership check for recruiters
-        if role == "recruiter":
-            config = db["assessment_configs"].find_one({"_id": session.get("assessment_id") or session.get("config_id")})
+        # Ownership check for recruiters/company
+        if role in ("recruiter", "company"):
+            cfg_id = session.get("config_id") or session.get("assessment_id")
+            config = db["assessment_configs"].find_one({"_id": ObjectId(cfg_id)}) if cfg_id else None
             job = None
             if config and config.get("job_id"):
                 job = db["jobs"].find_one({"_id": ObjectId(config["job_id"])})
@@ -1678,7 +2072,7 @@ def download_recording(session_id):
     """
     try:
         user_id, role = _get_user_info(get_jwt_identity())
-        if role not in ("recruiter", "admin"):
+        if role not in ("recruiter", "admin", "company"):
             return jsonify({"error": "Unauthorized"}), 403
 
         db = get_db()
@@ -1686,14 +2080,14 @@ def download_recording(session_id):
         if not session:
             return jsonify({"error": "Session not found"}), 404
 
-        # Ownership check for recruiters
-        if role == "recruiter":
-            # Session must belong to a job owned by this recruiter
-            config = db["assessment_configs"].find_one({"_id": session.get("assessment_id")})
+        # Ownership check for recruiters/company
+        if role in ("recruiter", "company"):
+            cfg_id = session.get("config_id") or session.get("assessment_id")
+            config = db["assessment_configs"].find_one({"_id": ObjectId(cfg_id)}) if cfg_id else None
             job = None
             if config and config.get("job_id"):
                 job = db["jobs"].find_one({"_id": ObjectId(config["job_id"])})
-            if not job or str(job.get("recruiter_id", "")) != user_id:
+            if not job or str(job.get("recruiter_id", job.get("posted_by", ""))) != user_id:
                 return jsonify({"error": "Forbidden — you do not own this job"}), 403
 
         # Check chunks exist
@@ -1789,21 +2183,22 @@ def recording_info(session_id):
     """Metadata about the recording for the recordings tab."""
     try:
         user_id, role = _get_user_info(get_jwt_identity())
-        if role not in ("recruiter", "admin"):
+        if role not in ("recruiter", "admin", "company"):
             return jsonify({"error": "Unauthorized"}), 403
 
         db = get_db()
 
-        # Ownership check for recruiters
-        if role == "recruiter":
+        # Ownership check for recruiters/company
+        if role in ("recruiter", "company"):
             session = db["smart_sessions"].find_one({"_id": ObjectId(session_id)})
             if not session:
                 return jsonify({"error": "Session not found"}), 404
-            config = db["assessment_configs"].find_one({"_id": session.get("assessment_id")})
+            cfg_id = session.get("config_id") or session.get("assessment_id")
+            config = db["assessment_configs"].find_one({"_id": ObjectId(cfg_id)}) if cfg_id else None
             job = None
             if config and config.get("job_id"):
                 job = db["jobs"].find_one({"_id": ObjectId(config["job_id"])})
-            if not job or str(job.get("recruiter_id", "")) != user_id:
+            if not job or str(job.get("recruiter_id", job.get("posted_by", ""))) != user_id:
                 return jsonify({"error": "Forbidden"}), 403
 
         chunks = list(db["recording_chunks"].find({"session_id": session_id}))
@@ -1831,12 +2226,12 @@ def list_sessions():
     List smart assessment sessions, filterable by candidate_id and/or
     application_id. Used by the company portal's recordings tab.
 
-    Recruiter-only; sessions must belong to jobs owned by the recruiter.
+    Recruiter/company/admin; sessions must belong to jobs owned by the recruiter.
     Admins bypass ownership check.
     """
     try:
         user_id, role = _get_user_info(get_jwt_identity())
-        if role not in ("recruiter", "admin"):
+        if role not in ("recruiter", "admin", "company"):
             return jsonify({"error": "Unauthorized"}), 403
 
         db = get_db()
@@ -1857,12 +2252,13 @@ def list_sessions():
         sessions = list(db["smart_sessions"].find(query).sort("started_at", -1).limit(50))
 
         # Ownership check for recruiters: filter to sessions whose job belongs to them
-        if role == "recruiter":
+        if role in ("recruiter", "company"):
             owned_sessions = []
             # Cache job lookups
             job_cache = {}
             for s in sessions:
-                config = db["assessment_configs"].find_one({"_id": s.get("assessment_id")})
+                cfg_id = s.get("config_id") or s.get("assessment_id")
+                config = db["assessment_configs"].find_one({"_id": ObjectId(cfg_id)}) if cfg_id else None
                 if not config or not config.get("job_id"):
                     continue
                 job_id = str(config["job_id"])

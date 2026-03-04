@@ -29,6 +29,8 @@ TYPE_WEIGHTS = {
     "mcq": 1.0,
     "aptitude": 1.0,
     "logical_reasoning": 1.0,
+    "sjt": 1.2,          # SJT (Situational Judgement Test)
+    "short_answer": 1.1,
 }
 
 # Efficiency bonus thresholds (percentage of time limit used)
@@ -166,6 +168,43 @@ def score_debugging_question(
     Uses the same scoring logic as coding questions.
     """
     return score_coding_question(question, execution_result)
+
+
+def score_sjt_question(question: Dict, answer: str) -> Dict:
+    """
+    Score a Situational Judgement Test (SJT) question.
+
+    SJT questions have a 'ranking' list that orders the options from
+    best (index 0) to worst (index N-1).  Scoring is tiered:
+        - 1st rank → full marks
+        - 2nd rank → 70 %
+        - 3rd rank → 30 %
+        - 4th+     → 0 %
+
+    Args:
+        question: Must contain 'ranking' (list of option letters, best first).
+        answer:   The single option letter chosen by the candidate (e.g. "B").
+
+    Returns:
+        { "score", "max_score", "is_correct", "rank", "feedback" }
+    """
+    max_pts = question.get("points", 10)
+    ranking = question.get("ranking", [])
+    answer = (answer or "").strip().upper()
+
+    tier_pct = {0: 1.0, 1: 0.7, 2: 0.3}
+    rank_idx = ranking.index(answer) if answer in ranking else len(ranking) - 1
+    pct = tier_pct.get(rank_idx, 0.0)
+    earned = round(max_pts * pct, 2)
+
+    return {
+        "score": earned,
+        "max_score": max_pts,
+        "is_correct": rank_idx == 0,
+        "rank": rank_idx + 1,
+        "feedback": f"Your choice ranked #{rank_idx + 1} of {len(ranking)} "
+                    f"({'best' if rank_idx == 0 else 'good' if rank_idx == 1 else 'fair' if rank_idx == 2 else 'least preferred'} option).",
+    }
 
 
 def calculate_efficiency_bonus(

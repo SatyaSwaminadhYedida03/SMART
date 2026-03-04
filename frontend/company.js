@@ -463,7 +463,8 @@ async function loadCompanyCandidates() {
 
 let selectedApplications = new Set();
 let currentStatusFilter = 'all';
-let blindMode = true; // Default ON for fairness (hide PII)
+// blindMode removed — always show real candidate names per professor requirement
+let blindMode = false;
 
 // normalizeStatus, anonymizeId — provided by shared-utils.js
 
@@ -498,6 +499,9 @@ async function loadCompanyApplications() {
             app._normalizedStatus = normalizeStatus(app.status);
         });
 
+        // Store for bulk operations
+        window._allApplications = applications;
+
         // Filter applications by status
         const filteredApps = currentStatusFilter === 'all'
             ? applications
@@ -517,23 +521,15 @@ async function loadCompanyApplications() {
             <div class="content-header">
                 <h2>📋 Applications Management</h2>
                 <div style="display: flex; gap: 12px; align-items: center;">
-                    <!-- Blind Mode / Fairness Toggle -->
-                    <div style="display: flex; align-items: center; gap: 8px; background: ${blindMode ? 'linear-gradient(135deg, #4F46E5, #7c3aed)' : '#e2e8f0'}; padding: 8px 16px; border-radius: 12px; cursor: pointer; transition: all 0.3s; user-select: none;"
-                         onclick="blindMode = !blindMode; loadCompanyApplications();">
-                        <span style="font-size: 16px;">${blindMode ? '🔒' : '👁️'}</span>
-                        <span style="color: ${blindMode ? 'white' : '#4a5568'}; font-weight: 600; font-size: 13px;">
-                            ${blindMode ? 'Fairness Mode ON' : 'Fairness Mode OFF'}
-                        </span>
-                        <div style="width: 36px; height: 20px; background: ${blindMode ? 'rgba(255,255,255,0.3)' : '#cbd5e0'}; border-radius: 10px; position: relative; transition: all 0.3s;">
-                            <div style="width: 16px; height: 16px; background: white; border-radius: 50%; position: absolute; top: 2px; ${blindMode ? 'right: 2px' : 'left: 2px'}; transition: all 0.3s; box-shadow: 0 1px 3px rgba(0,0,0,0.2);"></div>
-                        </div>
-                    </div>
                     ${selectedApplications.size > 0 ? `
                         <button class="btn btn-secondary" onclick="clearSelection()">
                             Clear (${selectedApplications.size})
                         </button>
                         <button class="btn btn-primary" onclick="bulkUpdateStatus()">
                             Update Selected
+                        </button>
+                        <button class="btn btn-success" onclick="showBulkAssignModal()" style="background:#059669;border-color:#059669;">
+                            📝 Assign Assessment (${selectedApplications.size})
                         </button>
                     ` : ''}
                 </div>
@@ -595,19 +591,10 @@ async function loadCompanyApplications() {
                                 </td>
                                 <td>
                                     <div class="candidate-info">
-                                        ${blindMode ? `
-                                            <div class="candidate-avatar" style="background: linear-gradient(135deg, #64748b, #475569); font-size: 14px;">🔒</div>
+                                            <div class="candidate-avatar" style="background:linear-gradient(135deg,#667eea,#764ba2);color:white;font-weight:700;">${esc((app.candidate_display_id || app.candidate_name || 'SH-0000').split('-')[1]?.[0] || 'C')}</div>
                                             <div>
-                                                <div class="candidate-name" style="color: #64748b; font-style: italic;">Candidate ${anonymizeId(app._id)}</div>
-                                                <div class="candidate-email" style="color: #94a3b8;">PII hidden — Fairness Mode</div>
+                                                <div class="candidate-name" style="font-family:monospace;font-weight:600;color:#4f46e5;">${esc(app.candidate_display_id || app.candidate_name || 'SH-0000')}</div>
                                             </div>
-                                        ` : `
-                                            <div class="candidate-avatar">${esc(app.candidate_name?.charAt(0) || 'C')}</div>
-                                            <div>
-                                                <div class="candidate-name">${esc(app.candidate_name || 'Unknown')}</div>
-                                                <div class="candidate-email">${esc(app.candidate_email || '')}</div>
-                                            </div>
-                                        `}
                                     </div>
                                 </td>
                                 <td>
@@ -885,6 +872,103 @@ async function confirmBulkUpdate() {
     }
 }
 
+// ── Bulk Assign Assessment ────────────────────────────────────
+async function showBulkAssignModal() {
+    if (selectedApplications.size === 0) {
+        showNotification('No applications selected', 'warning');
+        return;
+    }
+    // Fetch available assessments
+    let configs = [];
+    try {
+        const resp = await fetch(`${API_URL}/smart-assessments/configs`, {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+        });
+        const data = await resp.json();
+        configs = data.configs || data || [];
+    } catch (e) {
+        showNotification('Failed to load assessments', 'error');
+        return;
+    }
+
+    const optionsHTML = configs.filter(c => c.is_active).map(c =>
+        `<option value="${c._id}">${c.title || c.job_role || 'Assessment'}</option>`
+    ).join('');
+
+    if (!optionsHTML) {
+        showNotification('No active assessments found. Create one first.', 'warning');
+        return;
+    }
+
+    const modal = document.createElement('div');
+    modal.className = 'modal show';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', 'Bulk assign assessment');
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width: 500px;">
+            <div class="modal-header">
+                <h3 class="modal-title">📝 Assign Assessment</h3>
+                <button class="modal-close" onclick="this.closest('.modal').remove()">×</button>
+            </div>
+            <div class="modal-body">
+                <p>Assign an assessment to <strong>${selectedApplications.size}</strong> selected candidate(s):</p>
+                <div class="form-group">
+                    <label>Assessment:</label>
+                    <select id="bulkAssessmentConfig" class="form-control">
+                        ${optionsHTML}
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" onclick="this.closest('.modal').remove()">Cancel</button>
+                <button class="btn btn-primary" onclick="confirmBulkAssign()" style="background:#059669;border-color:#059669;">Assign Assessment</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+}
+
+async function confirmBulkAssign() {
+    const configId = document.getElementById('bulkAssessmentConfig').value;
+    const modal = document.querySelector('.modal');
+    if (!configId) return;
+
+    // Collect candidate IDs from selected applications
+    const candidateIds = [];
+    for (const appId of selectedApplications) {
+        const app = (window._allApplications || []).find(a => a._id === appId);
+        if (app && app.candidate_id) candidateIds.push(app.candidate_id);
+    }
+
+    if (candidateIds.length === 0) {
+        showNotification('No candidate IDs found in selected items', 'error');
+        return;
+    }
+
+    try {
+        const resp = await fetch(`${API_URL}/smart-assessments/bulk-assign`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${authToken}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ config_id: configId, candidate_ids: candidateIds })
+        });
+        const data = await resp.json();
+        if (resp.ok) {
+            showNotification(`✓ Assigned to ${data.assigned} candidate(s)` + (data.skipped > 0 ? ` (${data.skipped} already had it)` : ''), 'success');
+            selectedApplications.clear();
+            if (modal) modal.remove();
+            loadCompanyApplications();
+        } else {
+            showNotification(data.error || 'Bulk assign failed', 'error');
+        }
+    } catch (error) {
+        showNotification('Failed: ' + error.message, 'error');
+    }
+}
+
 async function viewJobCandidates(jobId) {
     const modal = document.createElement('div');
     modal.className = 'modal show';
@@ -942,11 +1026,9 @@ async function viewJobCandidates(jobId) {
                                 <div style="display: flex; justify-content: space-between; align-items: start; margin-top: 8px;">
                                     <div style="flex: 1;">
                                         <h4 style="margin: 0 0 8px 0; font-size: 20px; color: #1e293b;">
-                                            ${blindMode ? `🔒 Candidate ${anonymizeId(candidate.application_id || candidate.candidate_id)}` : esc(candidate.candidate_name)}
+                                            <span style="font-family:monospace;color:#4f46e5;">${esc(candidate.candidate_display_id || candidate.candidate_name)}</span>
                                         </h4>
                                         <div style="display: flex; gap: 16px; flex-wrap: wrap; color: #64748b; font-size: 14px;">
-                                            ${blindMode ? '<span style="color: #94a3b8; font-style: italic;">PII hidden — Fairness Mode</span>' : `<span>📧 ${esc(candidate.candidate_email)}</span>`}
-                                            <span>📍 ${esc(candidate.location)}</span>
                                             <span>💼 ${candidate.experience_years} years exp.</span>
                                             <span>🎓 ${esc(candidate.education)}</span>
                                         </div>
@@ -1016,7 +1098,7 @@ async function viewJobCandidates(jobId) {
                                     </button>
                                     ${candidate.skills && candidate.skills.missing && candidate.skills.missing.length > 0 ? `
                                     <button class="btn btn-primary" style="flex: 1; min-width: 160px; background: linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%); border: none;" 
-                                            onclick="event.stopPropagation(); launchFlanT5Interview('${jobId}', '${candidate.candidate_id}', '${esc(candidate.candidate_name || 'Candidate')}')">
+                                            onclick="event.stopPropagation(); launchFlanT5Interview('${jobId}', '${candidate.candidate_id}', '${esc(candidate.candidate_display_id || candidate.candidate_name || 'Candidate')}')">
                                         🧠 AI Interview (${candidate.skills.missing.length} gaps)
                                     </button>` : ''}
                                     ${candidate.resume_uploaded ?
@@ -1230,6 +1312,7 @@ async function viewApplicationDetails(appId) {
         modal.setAttribute('role', 'dialog');
         modal.setAttribute('aria-modal', 'true');
         modal.setAttribute('aria-label', 'Application details');
+        modal.dataset.candidateId = app.candidate_id || '';
         modal.innerHTML = `
             <div class="modal-content" style="max-width: 700px;">
                 <div class="modal-header">
@@ -1252,6 +1335,10 @@ async function viewApplicationDetails(appId) {
                     <button class="app-detail-tab" data-tab="audit" onclick="switchAppDetailTab(this,'audit')"
                         style="padding:10px 18px;border:none;background:none;cursor:pointer;font-size:13px;color:#64748b;margin-bottom:-2px;">
                         📊 Audit Report
+                    </button>
+                    <button class="app-detail-tab" data-tab="journey" onclick="switchAppDetailTab(this,'journey')"
+                        style="padding:10px 18px;border:none;background:none;cursor:pointer;font-size:13px;color:#64748b;margin-bottom:-2px;">
+                        🛤️ Full Journey
                     </button>
                 </div>
                 <div class="modal-body">
@@ -1287,6 +1374,11 @@ async function viewApplicationDetails(appId) {
                     <div class="app-tab-content" data-tab="audit" style="display:none;">
                         ${auditContent}
                     </div>
+                    <div class="app-tab-content" data-tab="journey" style="display:none;">
+                        <div id="candidateJourneyContent" style="padding:12px;">
+                            <div class="loading">Loading candidate journey…</div>
+                        </div>
+                    </div>
                 </div>
             </div>
         `;
@@ -1312,6 +1404,120 @@ function switchAppDetailTab(btn, tabId) {
     modal.querySelectorAll('.app-tab-content').forEach(c => {
         c.style.display = c.dataset.tab === tabId ? 'block' : 'none';
     });
+
+    // Lazy-load candidate journey when the tab is first opened
+    if (tabId === 'journey') {
+        const container = modal.querySelector('#candidateJourneyContent');
+        if (container && container.dataset.loaded !== 'true') {
+            const candidateId = container.closest('.modal')?.dataset?.candidateId;
+            if (candidateId) {
+                loadCandidateJourney(candidateId, container);
+            } else {
+                container.innerHTML = '<p style="color:#64748b;">Candidate journey data not available.</p>';
+            }
+        }
+    }
+}
+
+/**
+ * Load the full hiring journey for a candidate and render it in the container.
+ */
+async function loadCandidateJourney(candidateId, container) {
+    try {
+        container.innerHTML = '<div class="loading">Loading candidate journey…</div>';
+        const resp = await fetch(`${API_URL}/audit/candidate/${candidateId}/journey`, {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+        });
+        if (!resp.ok) throw new Error('Failed to load journey');
+        const data = await resp.json();
+        container.dataset.loaded = 'true';
+
+        const esc = typeof escapeHtml === 'function' ? escapeHtml : (s) => s;
+
+        let html = `
+            <div style="margin-bottom:16px;">
+                <h4 style="margin:0 0 4px;"><span style="font-family:monospace;color:#4f46e5;">${esc(data.candidate_display_id || data.candidate_name)}</span></h4>
+                <span style="color:#64748b;font-size:13px;">${data.total_applications} application(s) | ${data.skills.length} skills on profile</span>
+            </div>
+        `;
+
+        if (data.journeys.length === 0) {
+            html += '<p style="color:#64748b;">No applications found for this candidate.</p>';
+        }
+
+        for (const j of data.journeys) {
+            const statusColor = {hired:'#10b981',rejected:'#ef4444',shortlisted:'#3b82f6',interviewed:'#8b5cf6',pending:'#f59e0b'}[j.current_status] || '#64748b';
+            html += `
+                <div style="border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin-bottom:16px;background:#fafbfc;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                        <h4 style="margin:0;">${esc(j.job_title)}</h4>
+                        <span style="background:${statusColor};color:white;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;">
+                            ${j.current_status.toUpperCase()}
+                        </span>
+                    </div>
+                    <div style="display:flex;gap:16px;font-size:13px;color:#64748b;margin-bottom:12px;flex-wrap:wrap;">
+                        <span>Score: <strong>${(j.overall_score||0).toFixed(0)}%</strong></span>
+                        <span>Skill Match: <strong>${(j.skill_match_score||0).toFixed(0)}%</strong></span>
+                        ${j.applied_at ? '<span>Applied: '+new Date(j.applied_at).toLocaleDateString()+'</span>' : ''}
+                    </div>
+                    ${j.matched_skills && j.matched_skills.length > 0 ? `
+                        <div style="margin-bottom:10px;">
+                            <strong style="font-size:12px;">Matched Skills:</strong>
+                            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
+                                ${j.matched_skills.map(s => `<span style="background:#e0e7ff;color:#3730a3;padding:2px 8px;border-radius:12px;font-size:11px;">${esc(s)}</span>`).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
+                    ${j.auto_status_reason ? `<div style="font-size:12px;color:#059669;margin-bottom:8px;">⚡ ${esc(j.auto_status_reason)}</div>` : ''}
+            `;
+
+            // Assessments
+            if (j.assessments && j.assessments.length > 0) {
+                html += `<div style="margin-top:10px;padding:10px;background:#f0f9ff;border-radius:8px;">
+                    <strong style="font-size:12px;">📝 Assessments</strong>`;
+                for (const a of j.assessments) {
+                    const passedBadge = a.passed ? '✅ Passed' : '❌ Did not pass';
+                    html += `<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px;">
+                        <span>${esc(a.config_title || 'Assessment')} — ${a.status}</span>
+                        <span>${a.score != null ? a.score.toFixed(0) + '% ' + passedBadge : '—'}</span>
+                    </div>`;
+                }
+                html += '</div>';
+            }
+
+            // Interviews
+            if (j.interviews && j.interviews.length > 0) {
+                html += `<div style="margin-top:10px;padding:10px;background:#faf5ff;border-radius:8px;">
+                    <strong style="font-size:12px;">🎥 Interviews</strong>`;
+                for (const iv of j.interviews) {
+                    html += `<div style="display:flex;justify-content:space-between;font-size:12px;margin-top:6px;">
+                        <span>${iv.status} ${iv.completed_at ? '('+new Date(iv.completed_at).toLocaleDateString()+')' : ''}</span>
+                        <span>${iv.overall_score != null ? iv.overall_score.toFixed(0) + '%' : '—'}</span>
+                    </div>`;
+                }
+                html += '</div>';
+            }
+
+            // Status timeline
+            if (j.status_history && j.status_history.length > 0) {
+                html += `<div style="margin-top:10px;padding:10px;background:#f8fafc;border-radius:8px;">
+                    <strong style="font-size:12px;">📅 Status Timeline</strong>`;
+                for (const h of j.status_history) {
+                    html += `<div style="font-size:12px;margin-top:4px;display:flex;gap:8px;">
+                        <span style="color:#64748b;min-width:140px;">${h.changed_at ? new Date(h.changed_at).toLocaleString() : '—'}</span>
+                        <span><strong>${esc(h.status)}</strong>${h.note ? ' — '+esc(h.note) : ''}</span>
+                    </div>`;
+                }
+                html += '</div>';
+            }
+
+            html += '</div>'; // close journey card
+        }
+
+        container.innerHTML = html;
+    } catch (err) {
+        container.innerHTML = `<p style="color:#ef4444;">Failed to load journey: ${err.message}</p>`;
+    }
 }
 
 // Download recording helper
@@ -1652,7 +1858,30 @@ async function loadCompanyAnalytics() {
                     ${generateTopJobsTable(jobs, applications)}
                 </div>
             </div>
+
+            <!-- Chart.js Interactive Charts -->
+            <div class="analytics-grid-2" style="margin-top:24px;">
+                <div class="analytics-section">
+                    <div class="section-header">
+                        <h3>📊 Status Distribution</h3>
+                    </div>
+                    <div style="position:relative;height:280px;">
+                        <canvas id="statusPieChart"></canvas>
+                    </div>
+                </div>
+                <div class="analytics-section">
+                    <div class="section-header">
+                        <h3>📈 Score Distribution</h3>
+                    </div>
+                    <div style="position:relative;height:280px;">
+                        <canvas id="scoreBarChart"></canvas>
+                    </div>
+                </div>
+            </div>
         `;
+
+        // Render Chart.js charts
+        renderAnalyticsCharts(applications, { pending, shortlisted, interviewed, hired, rejected });
 
     } catch (error) {
         console.error('Error loading analytics:', error);
@@ -1774,6 +2003,73 @@ function filterAnalytics(days) {
     // In production, this would re-fetch with date filters
 }
 
+// ── Chart.js Render Functions ───────────────────────────────────
+function renderAnalyticsCharts(applications, statusCounts) {
+    if (typeof Chart === 'undefined') {
+        console.warn('Chart.js not loaded yet');
+        return;
+    }
+
+    // Status Pie Chart
+    const pieCtx = document.getElementById('statusPieChart');
+    if (pieCtx) {
+        new Chart(pieCtx, {
+            type: 'doughnut',
+            data: {
+                labels: ['Pending', 'Shortlisted', 'Interviewed', 'Hired', 'Rejected'],
+                datasets: [{
+                    data: [
+                        statusCounts.pending || 0,
+                        statusCounts.shortlisted || 0,
+                        statusCounts.interviewed || 0,
+                        statusCounts.hired || 0,
+                        statusCounts.rejected || 0
+                    ],
+                    backgroundColor: ['#6366f1', '#f59e0b', '#3b82f6', '#10b981', '#ef4444'],
+                    borderWidth: 2,
+                    borderColor: 'var(--card-bg, #fff)',
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: 'bottom', labels: { padding: 16, usePointStyle: true } }
+                }
+            }
+        });
+    }
+
+    // Score Bar Chart
+    const barCtx = document.getElementById('scoreBarChart');
+    if (barCtx) {
+        const excellent = applications.filter(a => (a.cci_score || 0) >= 75).length;
+        const good = applications.filter(a => (a.cci_score || 0) >= 50 && (a.cci_score || 0) < 75).length;
+        const fair = applications.filter(a => (a.cci_score || 0) >= 25 && (a.cci_score || 0) < 50).length;
+        const poor = applications.filter(a => (a.cci_score || 0) < 25).length;
+
+        new Chart(barCtx, {
+            type: 'bar',
+            data: {
+                labels: ['Excellent (75+)', 'Good (50-74)', 'Fair (25-49)', 'Poor (0-24)'],
+                datasets: [{
+                    label: 'Candidates',
+                    data: [excellent, good, fair, poor],
+                    backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#ef4444'],
+                    borderRadius: 6,
+                    maxBarThickness: 60,
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    y: { beginAtZero: true, ticks: { stepSize: 1 } }
+                }
+            }
+        });
+    }
+}
+
 function exportAnalytics() {
     try {
         const rows = [];
@@ -1853,7 +2149,11 @@ async function loadCompanyAssessments() {
     container.innerHTML = `
         <div class="content-header" style="display:flex;justify-content:space-between;align-items:center;">
             <h2>🧠 AI Assessment Manager</h2>
-            <a href="assessment-config.html" class="btn btn-primary" target="_blank">📋 Open Full Config Panel</a>
+            <div style="display:flex;gap:8px;">
+                <button class="btn btn-outline" onclick="showTemplatePickerModal()">📄 Templates</button>
+                <button class="btn btn-outline" onclick="showAssessmentAnalyticsModal()">📊 Analytics</button>
+                <a href="assessment-config.html" class="btn btn-primary" target="_blank">📋 Open Full Config Panel</a>
+            </div>
         </div>
         <div class="card" style="border-left:4px solid #6366f1;">
             <h3>Quick Overview</h3>
@@ -2536,7 +2836,7 @@ async function launchFlanT5Interview(jobId, candidateId, candidateName) {
                         <span style="font-size: 24px;">✅</span>
                         <div>
                             <div style="font-weight: 600; color: #166534;">Interview Set Saved</div>
-                            <div style="font-size: 13px; color: #15803d;">ID: ${esc(data.interview_set_id)} — Ready to send to candidate</div>
+                            <div style="font-size: 13px; color: #15803d;">Ref: ${anonymizeId(data.interview_set_id)} — Ready to send to candidate</div>
                         </div>
                     </div>
                 </div>
@@ -2649,5 +2949,150 @@ async function evaluateFlanT5Answer(interviewSetId, questionIndex) {
                 <p style="margin: 0; color: #991b1b; font-size: 13px;">⚠️ Evaluation failed: ${esc(error.message)}</p>
             </div>
         `;
+    }
+}
+
+// ============================================
+// ASSESSMENT TEMPLATES PICKER
+// ============================================
+async function showTemplatePickerModal() {
+    const overlay = document.createElement('div');
+    overlay.id = 'templatePickerOverlay';
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;';
+    overlay.innerHTML = `<div style="background:#fff;border-radius:16px;width:90%;max-width:720px;max-height:85vh;overflow-y:auto;padding:32px;box-shadow:0 20px 60px rgba(0,0,0,0.2);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;">
+            <h2 style="margin:0;">📄 Assessment Templates</h2>
+            <button onclick="document.getElementById('templatePickerOverlay').remove()" style="background:none;border:none;font-size:24px;cursor:pointer;">✕</button>
+        </div>
+        <div id="templateList"><div class="loading">Loading templates...</div></div>
+    </div>`;
+    document.body.appendChild(overlay);
+
+    try {
+        const resp = await fetch(`${API_URL}/smart-assessments/templates`, {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+        });
+        const data = await resp.json();
+        const templates = data.templates || [];
+
+        if (!templates.length) {
+            document.getElementById('templateList').innerHTML = '<p>No templates available yet.</p>';
+            return;
+        }
+
+        document.getElementById('templateList').innerHTML = templates.map(t => {
+            const types = t.question_types || {};
+            const typeStr = Object.entries(types).map(([k,v]) => `${k}: ${v}`).join(', ');
+            const skills = (t.skills || []).slice(0, 5).join(', ');
+            return `
+            <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:12px;${t.builtin?'border-left:4px solid #6366f1;':''}">
+                <div style="display:flex;justify-content:space-between;align-items:start;">
+                    <div>
+                        <h3 style="margin:0 0 4px;">${t.name}${t.builtin?'<span style="background:#ede9fe;color:#7c3aed;padding:2px 8px;border-radius:12px;font-size:11px;margin-left:8px;">Built-in</span>':''}</h3>
+                        <p style="margin:0 0 8px;font-size:13px;color:#64748b;">${t.description || ''}</p>
+                        <div style="font-size:12px;color:#94a3b8;">
+                            <span>${typeStr}</span> | <span>${t.duration_minutes}m</span> | <span>${t.passing_score}% pass</span>
+                            ${skills ? `<br>${skills}` : ''}
+                        </div>
+                    </div>
+                    <button class="btn btn-primary btn-sm" onclick="applyTemplate('${t._id}')" style="white-space:nowrap;">Use Template</button>
+                </div>
+            </div>`;
+        }).join('');
+    } catch (e) {
+        document.getElementById('templateList').innerHTML = `<div class="alert alert-error">Failed to load templates: ${e.message}</div>`;
+    }
+}
+
+async function applyTemplate(templateId) {
+    const jobId = prompt('Enter the Job ID to create the assessment for:');
+    if (!jobId) return;
+    try {
+        const resp = await fetch(`${API_URL}/smart-assessments/templates/${templateId}/apply`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` },
+            body: JSON.stringify({ job_id: jobId })
+        });
+        const data = await resp.json();
+        if (resp.ok) {
+            alert('Assessment config created: ' + (data.config?.title || 'OK'));
+            document.getElementById('templatePickerOverlay')?.remove();
+            loadCompanyAssessments();
+        } else {
+            alert(data.error || 'Failed to apply template');
+        }
+    } catch (e) {
+        alert('Error: ' + e.message);
+    }
+}
+
+// ============================================
+// ASSESSMENT ANALYTICS MODAL
+// ============================================
+async function showAssessmentAnalyticsModal() {
+    const overlay = document.createElement('div');
+    overlay.id = 'analyticsOverlay';
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;';
+    overlay.innerHTML = `<div style="background:#fff;border-radius:16px;width:95%;max-width:900px;max-height:90vh;overflow-y:auto;padding:32px;box-shadow:0 20px 60px rgba(0,0,0,0.2);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;">
+            <h2 style="margin:0;">Assessment Analytics</h2>
+            <button onclick="document.getElementById('analyticsOverlay').remove()" style="background:none;border:none;font-size:24px;cursor:pointer;">X</button>
+        </div>
+        <div id="analyticsContent"><div class="loading">Loading analytics...</div></div>
+    </div>`;
+    document.body.appendChild(overlay);
+
+    try {
+        const resp = await fetch(`${API_URL}/smart-assessments/analytics/overview`, {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+        });
+        const d = await resp.json();
+        if (!resp.ok) throw new Error(d.error || 'Failed');
+
+        const scoreDist = d.score_distribution || [];
+        const maxCount = Math.max(...scoreDist.map(s => s.count), 1);
+
+        let diffHTML = '';
+        for (const [diff, v] of Object.entries(d.difficulty_breakdown || {})) {
+            diffHTML += '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f1f5f9;">' +
+                '<span style="text-transform:capitalize;font-weight:600;">' + diff + '</span>' +
+                '<span>' + v.accuracy + '% accuracy (' + v.total + ' questions)</span></div>';
+        }
+
+        let typeHTML = '';
+        for (const [type, v] of Object.entries(d.type_accuracy || {})) {
+            typeHTML += '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f1f5f9;">' +
+                '<span style="text-transform:uppercase;font-weight:600;">' + type + '</span>' +
+                '<span>' + v.accuracy + '% accuracy (' + v.total + ' questions)</span></div>';
+        }
+
+        let fairnessHTML = '';
+        for (const fr of d.fairness_summary || []) {
+            const color = fr.overall_status === 'FAIR' ? '#10b981' : fr.overall_status === 'CONCERN' ? '#ef4444' : '#f59e0b';
+            fairnessHTML += '<span style="display:inline-block;padding:4px 12px;border-radius:20px;font-size:12px;background:' + color + '22;color:' + color + ';margin:4px;">' + fr.overall_status + ' (Score: ' + (fr.fairness_score || 'N/A') + ')</span>';
+        }
+
+        const statsGrid = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:24px;">' +
+            '<div style="background:#f8fafc;padding:16px;border-radius:12px;text-align:center;"><div style="font-size:28px;font-weight:700;color:#6366f1;">' + d.total_configs + '</div><div style="font-size:13px;color:#64748b;">Configs</div></div>' +
+            '<div style="background:#f8fafc;padding:16px;border-radius:12px;text-align:center;"><div style="font-size:28px;font-weight:700;color:#3b82f6;">' + d.total_sessions + '</div><div style="font-size:13px;color:#64748b;">Sessions</div></div>' +
+            '<div style="background:#f8fafc;padding:16px;border-radius:12px;text-align:center;"><div style="font-size:28px;font-weight:700;color:#10b981;">' + d.avg_score + '%</div><div style="font-size:13px;color:#64748b;">Avg Score</div></div>' +
+            '<div style="background:#f8fafc;padding:16px;border-radius:12px;text-align:center;"><div style="font-size:28px;font-weight:700;color:#f59e0b;">' + d.pass_rate + '%</div><div style="font-size:13px;color:#64748b;">Pass Rate</div></div>' +
+            '</div>';
+
+        const barChart = '<div style="margin-bottom:24px;"><h3 style="margin:0 0 12px;">Score Distribution</h3>' +
+            '<div style="display:flex;align-items:flex-end;gap:4px;height:120px;">' +
+            scoreDist.map(b => '<div style="flex:1;display:flex;flex-direction:column;align-items:center;">' +
+                '<span style="font-size:10px;color:#64748b;">' + b.count + '</span>' +
+                '<div style="width:100%;background:#6366f1;border-radius:4px 4px 0 0;height:' + Math.max(4, (b.count/maxCount)*100) + 'px;"></div>' +
+                '<span style="font-size:9px;color:#94a3b8;margin-top:4px;">' + b.range + '</span></div>').join('') +
+            '</div></div>';
+
+        document.getElementById('analyticsContent').innerHTML = statsGrid + barChart +
+            '<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:24px;">' +
+            '<div><h3 style="margin:0 0 8px;">Difficulty Breakdown</h3>' + (diffHTML || '<p style="color:#94a3b8;">No data yet</p>') + '</div>' +
+            '<div><h3 style="margin:0 0 8px;">Question Type Accuracy</h3>' + (typeHTML || '<p style="color:#94a3b8;">No data yet</p>') + '</div></div>' +
+            (fairnessHTML ? '<div><h3 style="margin:0 0 8px;">Fairness Reports</h3>' + fairnessHTML + '</div>' : '');
+    } catch (e) {
+        document.getElementById('analyticsContent').innerHTML = '<div class="alert alert-error">' + e.message + '</div>';
     }
 }

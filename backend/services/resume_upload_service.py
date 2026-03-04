@@ -444,10 +444,19 @@ def upload_resume(
         return result
     
     # =========================================================================
-    # Step 5: Extract skills
+    # Step 5: Extract skills & experience years
     # =========================================================================
     skills = extract_skills_from_text(resume_text)
     result.skills_extracted = skills
+
+    # Extract experience years from resume text (Bug fix: was never called)
+    experience_years = 0
+    try:
+        from backend.services.resume_parser_service import extract_experience_years
+        experience_years = extract_experience_years(resume_text)
+        logger.info(f"📅 Experience extracted: {experience_years} years for user {user_id}")
+    except Exception as e:
+        logger.warning(f"Experience extraction failed, defaulting to 0: {e}")
     
     # =========================================================================
     # Step 6: Anonymize for fair matching
@@ -463,11 +472,38 @@ def upload_resume(
         'resume_hash': new_hash,
         'anonymized_resume': anonymized_text,
         'skills': skills,
+        'experience_years': experience_years,
+        'resume_uploaded': True,
         'pii_removed_count': anon_metadata.get('pii_count', 0),
         'updated_at': datetime.utcnow(),
         'resume_version': datetime.utcnow().isoformat()
     }
     
+    # =========================================================================
+    # Step 7b: Archive previous resume version (Resume Version History)
+    # =========================================================================
+    try:
+        prev = resume_db.candidates.find_one(
+            {'user_id': user_id},
+            {'resume_file': 1, 'resume_hash': 1, 'skills': 1,
+             'experience_years': 1, 'resume_version': 1, 'updated_at': 1}
+        )
+        if prev and prev.get('resume_hash'):
+            version_doc = {
+                'user_id': user_id,
+                'resume_file': prev.get('resume_file', ''),
+                'resume_hash': prev.get('resume_hash', ''),
+                'skills': prev.get('skills', []),
+                'experience_years': prev.get('experience_years', 0),
+                'version_date': prev.get('updated_at', datetime.utcnow()),
+                'archived_at': datetime.utcnow(),
+            }
+            db = resume_db.db
+            db['resume_versions'].insert_one(version_doc)
+            logger.info(f"📦 Archived previous resume version for user {user_id}")
+    except Exception as e:
+        logger.warning(f"Resume version archive failed (non-critical): {e}")
+
     # =========================================================================
     # Step 8: Atomically update candidate document
     # =========================================================================

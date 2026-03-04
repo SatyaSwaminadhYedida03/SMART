@@ -259,7 +259,10 @@ def get_session_public(token):
             job_doc = db['jobs'].find_one({'_id': session.get('job_id')})
             extra = {}
             if candidate_user:
-                extra['candidate_name'] = candidate_user.get('full_name', candidate_user.get('name', 'Candidate'))
+                # Use SH-ID (anonymized) instead of potentially encrypted full_name
+                from backend.utils.candidate_id import generate_candidate_display_id
+                cid = str(session.get('candidate_id', ''))
+                extra['candidate_name'] = generate_candidate_display_id(cid) if cid else 'Candidate'
             if job_doc:
                 extra['job_title'] = job_doc.get('title', 'Position')
                 extra['company_name'] = job_doc.get('company', job_doc.get('company_name', 'Company'))
@@ -364,6 +367,109 @@ def complete_interview_route():
         session = complete_interview(session_id)
         if not session:
             return jsonify({'error': 'Session not found'}), 404
+
+        # ── AUTO-TRANSITION: Evaluate interview score → auto hire/reject ──
+        try:
+            db = get_db()
+            # Re-fetch to get evaluation results
+            updated = db['video_interviews'].find_one({'_id': ObjectId(session_id)})
+            if updated:
+                overall_score = updated.get('overall_score', 0) or 0
+                candidate_id = str(updated.get('candidate_id', ''))
+                job_id = str(updated.get('job_id', ''))
+
+                # Find the linked application — try both string & ObjectId forms
+                application = (
+                    db['applications'].find_one({'candidate_id': candidate_id, 'job_id': job_id})
+                    or db['applications'].find_one({'candidate_id': ObjectId(candidate_id), 'job_id': ObjectId(job_id)})
+                    or db['applications'].find_one({'candidate_id': candidate_id, 'job_id': ObjectId(job_id)})
+                    or db['applications'].find_one({'candidate_id': ObjectId(candidate_id), 'job_id': job_id})
+                )
+
+                if application and application.get('status') == 'interviewed':
+                    # Auto-decide: score >= 60 → hired, else rejected
+                    new_status = 'hired' if overall_score >= 60 else 'rejected'
+                    reason = (
+                        f"Auto-{'hired' if new_status == 'hired' else 'rejected'}: "
+                        f"interview score {overall_score:.0f}%"
+                    )
+
+                    from backend.routes.audit_routes import log_audit_event
+                    db['applications'].update_one(
+                        {'_id': application['_id']},
+                        {'$set': {
+                            'status': new_status,
+                            'status_updated_at': datetime.utcnow(),
+                            'status_updated_by': 'system',
+                            'interview_score': overall_score,
+                            'auto_status_reason': reason,
+                        },
+                        '$push': {
+                            'status_history': {
+                                'status': new_status,
+                                'changed_by': 'system',
+                                'changed_at': datetime.utcnow(),
+                                'note': reason,
+                                'previous_status': 'interviewed',
+                            }
+                        }},
+                    )
+
+                    log_audit_event(
+                        event_type='status_changed',
+                        user_id='system',
+                        job_id=job_id,
+                        candidate_id=candidate_id,
+                        application_id=str(application['_id']),
+                        details={
+                            'old_status': 'interviewed',
+                            'new_status': new_status,
+                            'note': reason,
+                            'automated': True,
+                            'interview_score': overall_score,
+                        },
+                    )
+
+                    logger.info(
+                        "Auto-%s candidate=%s, job=%s, interview_score=%.0f%%",
+                        new_status, candidate_id[:8], job_id[:8], overall_score,
+                    )
+
+                # ── ALWAYS send interview completion email (outside status check) ──
+                try:
+                    from backend.utils.email_service import email_service as _email_svc
+                    from backend.utils.candidate_id import generate_candidate_display_id
+                    candidate_user = db['users'].find_one({'_id': ObjectId(candidate_id)})
+                    job = db['jobs'].find_one({'_id': ObjectId(job_id)})
+                    if candidate_user and job:
+                        disp_name = generate_candidate_display_id(candidate_id)
+                        final_status = new_status if application and application.get('status') == 'interviewed' else 'interview_completed'
+                        _email_svc.send_status_update_email(
+                            to_email=candidate_user.get('email'),
+                            candidate_name=disp_name,
+                            job_title=job.get('title'),
+                            new_status=final_status,
+                            note=f"Your interview has been completed. Score: {overall_score:.0f}%",
+                        )
+                except Exception as email_err:
+                    logger.warning("Interview completion email failed: %s", email_err)
+        except Exception as auto_err:
+            logger.warning("Auto-decision after interview failed (non-blocking): %s", auto_err)
+
+        # ── AUTO FAIRNESS REPORT ──
+        try:
+            from backend.services.auto_fairness import trigger_fairness_report
+            _upd = db['video_interviews'].find_one({'_id': ObjectId(session_id)})
+            _jid = str(_upd.get('job_id', '')) if _upd else ''
+            _cid = str(_upd.get('candidate_id', '')) if _upd else ''
+            if _jid:
+                trigger_fairness_report(
+                    job_id=_jid,
+                    trigger_event="interview_completed",
+                    candidate_id=_cid,
+                )
+        except Exception as fr_err:
+            logger.warning("Auto fairness report trigger failed: %s", fr_err)
 
         return jsonify({
             'message': 'Interview completed',

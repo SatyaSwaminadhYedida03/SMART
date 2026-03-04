@@ -351,12 +351,121 @@ def _generate_fallback_questions(
     topic: str,
     difficulty: str,
     language: str = "python",
+    job_role: str = "Software Developer",
 ) -> List[Dict]:
     """
     Last-resort static question generator when ALL APIs fail.
     Returns basic but valid questions so the assessment can still proceed.
+    Supports both technical and non-technical roles.
     """
     questions = []
+
+    # Detect if the role is non-technical
+    non_tech_keywords = (
+        "hr", "human resource", "marketing", "sales", "finance", "accounting",
+        "management", "executive", "admin", "coordinator", "recruiter",
+        "communications", "operations", "customer", "support", "analyst",
+        "business", "legal", "compliance", "content", "writer", "editor",
+        "public relations", "logistics", "supply chain", "healthcare",
+    )
+    is_non_technical = any(kw in (job_role or "").lower() for kw in non_tech_keywords)
+
+    # ── Non-technical question banks ──────────────────────────────────
+    _hr_questions = [
+        {"q": "Which of the following is a key component of an effective onboarding process?",
+         "opts": ["A. Only providing a company handbook", "B. Assigning a mentor, structured orientation, and clear first-week goals",
+                  "C. Letting the new hire figure things out on their own", "D. Scheduling back-to-back meetings on day one"],
+         "ans": "B", "exp": "Effective onboarding includes mentorship, structured orientation, and clear expectations to improve retention."},
+        {"q": "What does 'attrition rate' measure in HR?",
+         "opts": ["A. Employee productivity per quarter", "B. The rate at which employees leave an organization over a period",
+                  "C. The number of new hires per year", "D. Average employee satisfaction score"],
+         "ans": "B", "exp": "Attrition rate measures the percentage of employees who leave the organization over a given period."},
+        {"q": "In a behavioral interview, what does the STAR method stand for?",
+         "opts": ["A. Strategy, Timing, Action, Results", "B. Situation, Task, Action, Result",
+                  "C. Skills, Training, Aptitude, Review", "D. Standards, Targets, Assessment, Rating"],
+         "ans": "B", "exp": "STAR stands for Situation, Task, Action, Result — a structured way to answer behavioral questions."},
+        {"q": "Which act prohibits employment discrimination based on race, color, religion, sex, or national origin?",
+         "opts": ["A. Fair Labor Standards Act", "B. Civil Rights Act of 1964 (Title VII)",
+                  "C. Occupational Safety and Health Act", "D. Family and Medical Leave Act"],
+         "ans": "B", "exp": "Title VII of the Civil Rights Act of 1964 prohibits employment discrimination on those grounds."},
+        {"q": "What is the primary purpose of a 360-degree feedback review?",
+         "opts": ["A. To replace annual performance reviews entirely", "B. To collect feedback from supervisors, peers, subordinates, and self for a comprehensive evaluation",
+                  "C. To rank employees from best to worst", "D. To determine salary increments only"],
+         "ans": "B", "exp": "360-degree feedback gathers multi-source input for a holistic view of an employee's performance."},
+    ]
+
+    _business_questions = [
+        {"q": "What does SWOT analysis stand for?",
+         "opts": ["A. Systems, Workflow, Operations, Technology", "B. Strengths, Weaknesses, Opportunities, Threats",
+                  "C. Strategy, Workforce, Objectives, Targets", "D. Sales, Work, Output, Tracking"],
+         "ans": "B", "exp": "SWOT is a strategic planning tool analyzing Strengths, Weaknesses, Opportunities, and Threats."},
+        {"q": "Which leadership style involves making decisions without team input?",
+         "opts": ["A. Democratic", "B. Autocratic", "C. Laissez-faire", "D. Transformational"],
+         "ans": "B", "exp": "Autocratic leadership involves centralized decision-making without consulting team members."},
+        {"q": "What is the primary goal of a KPI (Key Performance Indicator)?",
+         "opts": ["A. To create more paperwork", "B. To measure progress toward specific business objectives",
+                  "C. To replace annual reviews", "D. To track employee attendance only"],
+         "ans": "B", "exp": "KPIs are measurable values that demonstrate how effectively objectives are being achieved."},
+        {"q": "In conflict resolution, what does the 'collaborating' approach aim for?",
+         "opts": ["A. One party wins, the other loses", "B. Both parties find a mutually beneficial solution",
+                  "C. Avoiding the conflict entirely", "D. Compromising where both parties lose something"],
+         "ans": "B", "exp": "Collaborating seeks a win-win solution where both parties' concerns are fully addressed."},
+        {"q": "What does 'stakeholder management' primarily involve?",
+         "opts": ["A. Managing only shareholders", "B. Identifying, analyzing, and engaging with all parties affected by a project or decision",
+                  "C. Handling customer complaints", "D. Setting project deadlines"],
+         "ans": "B", "exp": "Stakeholder management includes identifying and engaging all parties with an interest in or affected by a project."},
+    ]
+
+    _general_aptitude = [
+        {"q": "If a project requires 120 hours and 4 people work on it equally, how many hours does each person work?",
+         "opts": ["A. 20 hours", "B. 30 hours", "C. 40 hours", "D. 60 hours"],
+         "ans": "B", "exp": "120 / 4 = 30 hours per person."},
+        {"q": "A company's revenue increased from $80,000 to $100,000. What is the percentage increase?",
+         "opts": ["A. 20%", "B. 25%", "C. 30%", "D. 15%"],
+         "ans": "B", "exp": "Increase = $20,000. Percentage = (20,000/80,000) × 100 = 25%."},
+        {"q": "Which of the following best describes 'critical thinking'?",
+         "opts": ["A. Accepting information at face value", "B. Analyzing and evaluating information to form a reasoned judgment",
+                  "C. Thinking negatively about everything", "D. Making quick decisions without analysis"],
+         "ans": "B", "exp": "Critical thinking involves careful analysis and evaluation of information before drawing conclusions."},
+        {"q": "In a team of 8, if 3 members are absent, what percentage of the team is present?",
+         "opts": ["A. 37.5%", "B. 50%", "C. 62.5%", "D. 75%"],
+         "ans": "C", "exp": "5/8 = 0.625 = 62.5% present."},
+        {"q": "What is the most effective way to prioritize tasks?",
+         "opts": ["A. Do whatever is easiest first", "B. Use urgency and importance (Eisenhower Matrix)",
+                  "C. Work alphabetically", "D. Complete tasks in the order received"],
+         "ans": "B", "exp": "The Eisenhower Matrix categorizes tasks by urgency and importance for effective prioritization."},
+    ]
+
+    # ── Technical fallback question bank ──────────────────────────────
+    _tech_mcq = [
+        {"q": "What is the time complexity of binary search?",
+         "opts": ["A. O(1)", "B. O(log n)", "C. O(n)", "D. O(n log n)"],
+         "ans": "B", "exp": "Binary search halves the search space each iteration, giving O(log n)."},
+        {"q": "What is the time complexity of merge sort?",
+         "opts": ["A. O(1)", "B. O(log n)", "C. O(n)", "D. O(n log n)"],
+         "ans": "D", "exp": "Merge sort divides and merges in O(n log n) in all cases."},
+        {"q": "What is the time complexity of hash table lookup (average case)?",
+         "opts": ["A. O(1)", "B. O(log n)", "C. O(n)", "D. O(n log n)"],
+         "ans": "A", "exp": "Hash table lookups are O(1) on average with a good hash function."},
+        {"q": "What is the time complexity of BFS traversal?",
+         "opts": ["A. O(1)", "B. O(log n)", "C. O(V + E)", "D. O(n log n)"],
+         "ans": "C", "exp": "BFS visits each vertex and edge once: O(V + E)."},
+        {"q": "Which data structure uses FIFO (First-In-First-Out) ordering?",
+         "opts": ["A. Stack", "B. Queue", "C. Binary Tree", "D. Hash Map"],
+         "ans": "B", "exp": "A Queue follows FIFO ordering."},
+        {"q": "What is the purpose of an index in a database?",
+         "opts": ["A. To store backup data", "B. To speed up data retrieval operations",
+                  "C. To encrypt sensitive data", "D. To compress table size"],
+         "ans": "B", "exp": "Database indexes improve query performance by allowing faster data lookup."},
+        {"q": "Which HTTP method is typically used to update an existing resource?",
+         "opts": ["A. GET", "B. POST", "C. PUT", "D. DELETE"],
+         "ans": "C", "exp": "PUT is used to update/replace an existing resource on the server."},
+        {"q": "What does REST stand for in web services?",
+         "opts": ["A. Rapid Execution of Server Tasks", "B. Representational State Transfer",
+                  "C. Remote Entity Sharing Technology", "D. Resource Exchange Standard Type"],
+         "ans": "B", "exp": "REST stands for Representational State Transfer, an architectural style for APIs."},
+    ]
+
     for i in range(count):
         qid = f"fallback_{uuid.uuid4().hex[:10]}"
         if question_type in ("coding", "debugging"):
@@ -382,21 +491,22 @@ def _generate_fallback_questions(
                 "source": "fallback",
             })
         else:
+            # Select from appropriate question bank
+            if is_non_technical:
+                bank = _hr_questions + _business_questions + _general_aptitude
+            else:
+                bank = _tech_mcq
+            q_data = bank[i % len(bank)]
             questions.append({
                 "id": qid,
                 "type": question_type,
                 "topic": topic,
                 "difficulty": difficulty,
                 "estimated_time_minutes": {"easy": 2, "medium": 3, "hard": 5}.get(difficulty, 3),
-                "question": f"What is the time complexity of {'binary search' if i % 4 == 0 else 'merge sort' if i % 4 == 1 else 'hash table lookup' if i % 4 == 2 else 'BFS traversal'}?",
-                "options": [
-                    "A. O(1)",
-                    "B. O(log n)",
-                    "C. O(n)",
-                    "D. O(n log n)",
-                ],
-                "correct_answer": "B" if i % 4 == 0 else "D" if i % 4 == 1 else "A" if i % 4 == 2 else "C",
-                "explanation": "Standard time complexity for this algorithm.",
+                "question": q_data["q"],
+                "options": q_data["opts"],
+                "correct_answer": q_data["ans"],
+                "explanation": q_data["exp"],
                 "source": "fallback",
             })
     return questions
@@ -578,7 +688,7 @@ def generate_questions(
     if not result or "questions" not in result:
         logger.warning("All AI providers failed — using static fallback questions")
         generated = _generate_fallback_questions(
-            need, question_type, topic, difficulty, language
+            need, question_type, topic, difficulty, language, job_role=job_role
         )
         source = "fallback"
     else:

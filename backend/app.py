@@ -19,6 +19,8 @@ from backend.models.database import Database
 from backend.routes import auth_routes, job_routes, candidate_routes, company_routes, email_preferences_routes, assessment_routes, audit_routes, dsr_routes, dashboard_routes, ai_interview_routes, admin_routes, google_oauth_routes, interview_routes, analytics_routes, llm_routes
 from backend.routes import smart_assessment_routes
 from backend.routes import blacklist_routes, onboarding_routes, committee_routes
+from backend.routes import notification_routes
+from backend.routes import assessment_enhancements
 # Import enhanced v2 routes
 try:
     from backend.routes import ai_interview_routes_v2
@@ -158,7 +160,9 @@ def create_app(config_name=None):
     flask_app.register_blueprint(blacklist_routes.bp, url_prefix='/api/blacklist')
     flask_app.register_blueprint(onboarding_routes.bp, url_prefix='/api/onboarding')
     flask_app.register_blueprint(committee_routes.bp, url_prefix='/api/committee')
-    logger.info("\u2705 Blacklist, Onboarding & Committee routes registered")
+    flask_app.register_blueprint(notification_routes.bp)  # /api/notifications
+    flask_app.register_blueprint(assessment_enhancements.bp, url_prefix='/api/smart-assessments')  # templates, SJT, calibration, analytics, i18n
+    logger.info("\u2705 Blacklist, Onboarding, Committee, Notification & Assessment Enhancement routes registered")
 
     # v1 feature routes (analytics & LLM) — url_prefix defined inside the Blueprint
     flask_app.register_blueprint(analytics_routes.bp)   # /api/analytics

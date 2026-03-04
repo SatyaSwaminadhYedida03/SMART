@@ -309,6 +309,154 @@ def get_job_audit_report(job_id):
         return jsonify({'error': str(e)}), 500
 
 
+@bp.route('/candidate/<candidate_id>/journey', methods=['GET'])
+@jwt_required()
+def get_candidate_journey(candidate_id):
+    """Get the complete hiring journey for an individual candidate.
+
+    Returns a timeline of every stage from application to final decision,
+    including assessment scores, interview results, and status changes —
+    exactly what Issue #6 requires.
+    """
+    try:
+        current_user = get_jwt_identity()
+        if isinstance(current_user, str):
+            user_id = current_user
+            db = get_db()
+            user = db['users'].find_one({'_id': ObjectId(user_id)})
+            if not user:
+                return jsonify({'error': 'User not found'}), 404
+            role = user.get('role')
+        else:
+            user_id = current_user.get('user_id')
+            role = current_user.get('role')
+
+        # Candidates can view their own journey; recruiters/admins can view any
+        if role == 'candidate' and str(user_id) != str(candidate_id):
+            return jsonify({'error': 'Unauthorized'}), 403
+        if role not in ('admin', 'company', 'recruiter', 'candidate'):
+            return jsonify({'error': 'Unauthorized'}), 403
+
+        db = get_db()
+
+        # Candidate profile
+        candidate_user = db['users'].find_one({'_id': ObjectId(candidate_id)})
+        candidate_profile = db['candidates'].find_one({'user_id': str(candidate_id)})
+
+        # All applications for this candidate
+        applications = list(db['applications'].find({'candidate_id': str(candidate_id)}))
+
+        # All audit logs for this candidate
+        audit_logs = list(
+            db['audit_logs']
+            .find({'candidate_id': str(candidate_id)})
+            .sort('timestamp', 1)
+        )
+
+        # Assessment sessions
+        assessment_sessions = list(
+            db['smart_sessions']
+            .find({'candidate_id': str(candidate_id)})
+            .sort('created_at', -1)
+        )
+
+        # Interview sessions
+        interview_sessions = list(
+            db['video_interviews']
+            .find({'candidate_id': ObjectId(candidate_id)})
+            .sort('created_at', -1)
+        )
+
+        # Build per-application journey
+        journeys = []
+        for app in applications:
+            app_id = str(app['_id'])
+            job_id = app.get('job_id', '')
+            job = db['jobs'].find_one({'_id': ObjectId(job_id)}) if job_id else None
+
+            # Gather related assessment sessions
+            app_assessments = [
+                {
+                    'session_id': str(s['_id']),
+                    'config_title': s.get('config_title', ''),
+                    'status': s.get('status'),
+                    'score': s.get('final_percentage', s.get('percentage', 0)),
+                    'passed': s.get('passed', False),
+                    'completed_at': s.get('completed_at').isoformat() if s.get('completed_at') else None,
+                    'assigned_at': s.get('assigned_at').isoformat() if s.get('assigned_at') else None,
+                }
+                for s in assessment_sessions
+                if s.get('application_id') == app_id or s.get('job_id') == job_id
+            ]
+
+            # Gather related interview sessions
+            app_interviews = [
+                {
+                    'session_id': str(s['_id']),
+                    'status': s.get('status'),
+                    'overall_score': s.get('overall_score', 0),
+                    'completed_at': s.get('completed_at').isoformat() if s.get('completed_at') else None,
+                    'created_at': s.get('created_at').isoformat() if s.get('created_at') else None,
+                }
+                for s in interview_sessions
+                if str(s.get('job_id', '')) == job_id
+            ]
+
+            # Status history
+            status_history = app.get('status_history', [])
+            for entry in status_history:
+                if 'changed_at' in entry and hasattr(entry['changed_at'], 'isoformat'):
+                    entry['changed_at'] = entry['changed_at'].isoformat()
+
+            journey = {
+                'application_id': app_id,
+                'job_id': job_id,
+                'job_title': job.get('title', 'Unknown') if job else 'Unknown',
+                'company_name': job.get('company_name', '') if job else '',
+                'applied_at': app.get('applied_date').isoformat() if app.get('applied_date') else None,
+                'current_status': app.get('status', 'pending'),
+                'overall_score': app.get('overall_score', 0),
+                'skill_match_score': app.get('skill_match_score', 0),
+                'matched_skills': app.get('matched_skills', []),
+                'auto_status_reason': app.get('auto_status_reason'),
+                'status_history': status_history,
+                'assessments': app_assessments,
+                'interviews': app_interviews,
+            }
+            journeys.append(journey)
+
+        # Build audit timeline
+        timeline = []
+        for log in audit_logs:
+            timeline.append({
+                'event_type': log.get('event_type'),
+                'timestamp': log.get('timestamp').isoformat() if log.get('timestamp') else None,
+                'details': log.get('details', {}),
+                'scores': log.get('scores', {}),
+                'job_id': log.get('job_id'),
+            })
+
+        from backend.utils.candidate_id import generate_candidate_display_id
+        display_id = generate_candidate_display_id(candidate_id)
+        report = {
+            'candidate_id': candidate_id,
+            'candidate_name': display_id,
+            'candidate_email': '',  # Anonymized
+            'candidate_display_id': display_id,
+            'profile_completed': bool(candidate_profile),
+            'skills': candidate_profile.get('skills', []) if candidate_profile else [],
+            'total_applications': len(applications),
+            'journeys': journeys,
+            'audit_timeline': timeline,
+            'generated_at': datetime.utcnow().isoformat(),
+        }
+
+        return jsonify(report), 200
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 # =============================================================================
 # P0 ML: ML METRICS AND FAIRNESS AUDIT ENDPOINTS
 # =============================================================================

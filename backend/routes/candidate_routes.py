@@ -147,6 +147,14 @@ def _legacy_upload_resume(user_id: str, file):
         from backend.utils.matching import extract_skills
         skills = extract_skills(resume_text)
     
+    # Extract experience years from resume
+    experience_years = 0
+    try:
+        from backend.services.resume_parser_service import extract_experience_years
+        experience_years = extract_experience_years(resume_text)
+    except Exception:
+        pass
+
     # Update candidate
     db = get_db()
     db['candidates'].update_one(
@@ -156,6 +164,8 @@ def _legacy_upload_resume(user_id: str, file):
             'resume_text': resume_text,
             'anonymized_resume': anonymized_text,
             'skills': skills,
+            'experience_years': experience_years,
+            'resume_uploaded': True,
             'updated_at': datetime.utcnow()
         }},
         upsert=True
@@ -172,6 +182,46 @@ def _legacy_upload_resume(user_id: str, file):
         'skills_count': len(skills),
         'warning': 'Existing applications NOT re-scored in legacy mode'
     }), 200
+
+
+@bp.route('/resume-versions', methods=['GET'])
+@jwt_required()
+def get_resume_versions():
+    """Get the version history of the candidate's resume uploads."""
+    try:
+        user_id = get_jwt_identity()
+        db = get_db()
+        versions = list(db['resume_versions'].find(
+            {'user_id': user_id},
+            {'resume_text': 0, 'anonymized_resume': 0}  # exclude large text fields
+        ).sort('archived_at', -1).limit(20))
+
+        for v in versions:
+            v['_id'] = str(v['_id'])
+
+        # Also include the current active resume info
+        current = db['candidates'].find_one(
+            {'user_id': user_id},
+            {'resume_file': 1, 'resume_hash': 1, 'skills': 1,
+             'experience_years': 1, 'updated_at': 1, 'resume_version': 1}
+        )
+        current_info = None
+        if current:
+            current_info = {
+                'resume_file': current.get('resume_file', ''),
+                'skills': current.get('skills', []),
+                'experience_years': current.get('experience_years', 0),
+                'updated_at': str(current.get('updated_at', '')),
+                'is_current': True,
+            }
+
+        return jsonify({
+            'current': current_info,
+            'versions': versions,
+            'total': len(versions)
+        }), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 
 @bp.route('/resume/<application_id>', methods=['GET'])
@@ -336,6 +386,28 @@ def download_resume(application_id):
                 return response
             except Exception as gen_err:
                 logger.error(f"Text-to-PDF generation failed: {gen_err}", exc_info=True)
+
+                # ── FALLBACK 2b: Plain text download when PDF generation fails ──
+                try:
+                    display_text = resume_text
+                    display_name = f"Candidate [{candidate_id[:8]}]" if is_recruiter_view else candidate_name
+                    if is_recruiter_view:
+                        display_text = _anonymise_resume_text(
+                            resume_text, candidate_name, candidate_email, candidate_phone
+                        )
+                    text_content = f"RESUME - {display_name}\n{'=' * 40}\n\n{display_text}"
+                    filename = (
+                        f"resume_candidate_{candidate_id[:8]}.txt"
+                        if is_recruiter_view
+                        else f"resume_{candidate_name.replace(' ', '_')}.txt"
+                    )
+                    response = make_response(text_content)
+                    response.headers['Content-Type'] = 'text/plain; charset=utf-8'
+                    response.headers['Content-Disposition'] = f'attachment; filename="{filename}"'
+                    logger.info(f"Serving plain-text resume fallback ({len(text_content)} bytes)")
+                    return response
+                except Exception as txt_err:
+                    logger.error(f"Plain-text fallback also failed: {txt_err}", exc_info=True)
 
         # ── FALLBACK 3: Graceful failure ────────────────────────────────────
         logger.error(f"All resume download fallbacks exhausted for app={application_id}")
@@ -1085,6 +1157,10 @@ def apply_to_job(job_id):
             app_dict = application.to_dict()
             app_dict['resume_hash_at_application'] = current_resume_hash
             app_dict['application_version'] = 1
+            # Apply auto-shortlist status (overrides default 'submitted')
+            app_dict['status'] = application_data['status']
+            if application_data.get('auto_status_reason'):
+                app_dict['auto_status_reason'] = application_data['auto_status_reason']
             
             result = applications_collection.insert_one(app_dict)
             application_id = str(result.inserted_id)
@@ -1175,12 +1251,63 @@ def apply_to_job(job_id):
         except Exception as email_error:
             logger.warning(f"⚠️ Application emails failed: {email_error}")
 
+        # Send auto-shortlist notification if candidate was auto-shortlisted
+        if application_data.get('status') == 'shortlisted':
+            try:
+                users_collection = db['users']
+                candidate_user = users_collection.find_one({'_id': ObjectId(user_id)})
+                if candidate_user:
+                    from backend.utils.email_service import email_service
+                    email_service.send_status_update_email(
+                        to_email=candidate_user.get('email'),
+                        candidate_name=candidate_user.get('full_name', 'Candidate'),
+                        job_title=job.get('title', 'Position'),
+                        new_status='shortlisted',
+                        note=f"Auto-shortlisted based on your match score of {analysis['overall_score']:.0f}%"
+                    )
+                    logger.info(f"📧 Auto-shortlist email sent to {candidate_user.get('email')}")
+            except Exception as shortlist_email_err:
+                logger.warning(f"⚠️ Auto-shortlist email failed: {shortlist_email_err}")
+
         # ── Bug #1: Auto-assign assessment session if job has an assessment config ──
         try:
             assessment_config = db['assessment_configs'].find_one({
                 'job_id': job_id,
                 'is_active': True
             })
+            # Auto-create assessment config for existing jobs that don't have one
+            if not assessment_config and not is_reapplication:
+                try:
+                    job_title = job.get('title', 'Position')
+                    job_skills = job.get('required_skills', [])
+                    assessment_config = {
+                        'job_id': job_id,
+                        'recruiter_id': job.get('recruiter_id', ''),
+                        'title': f"Assessment: {job_title}",
+                        'job_role': job_title,
+                        'description': f"Auto-generated skill assessment for {job_title}",
+                        'required_skills': job_skills,
+                        'total_questions': 15,
+                        'duration_minutes': 30,
+                        'passing_score': 60,
+                        'max_attempts': 3,
+                        'difficulty': 'entry',
+                        'question_types': ['mcq', 'aptitude', 'coding'],
+                        'show_results': True,
+                        'negative_marking': False,
+                        'is_active': True,
+                        'auto_generated': True,
+                        'sessions_count': 0,
+                        'created_at': datetime.utcnow(),
+                        'updated_at': datetime.utcnow(),
+                    }
+                    config_result = db['assessment_configs'].insert_one(assessment_config)
+                    assessment_config['_id'] = config_result.inserted_id
+                    logger.info(f"📝 Auto-created assessment config for existing job: {job_id}")
+                except Exception as create_err:
+                    logger.warning(f"Failed to auto-create assessment config: {create_err}")
+                    assessment_config = None
+
             if assessment_config and not is_reapplication:
                 # Check if candidate already has a session for this config
                 existing_session = db['smart_sessions'].find_one({
